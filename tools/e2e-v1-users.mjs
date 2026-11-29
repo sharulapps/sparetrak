@@ -7,6 +7,7 @@ import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import admin from 'firebase-admin';
+import XLSX from 'xlsx';
 
 const APP = process.env.TUT_APP || '../sparetrack/public';
 const SDK = 'https://www.gstatic.com/firebasejs/10.7.1/';
@@ -46,10 +47,12 @@ async function page() {
   await ctx.route(/^https?:\/\/(?!localhost|127\.0\.0\.1)/, r => {
     const m = r.request().url().match(/^https:\/\/www\.gstatic\.com\/firebasejs\/10\.7\.1\/(real\/)?(firebase-[a-z]+\.js)$/);
     if (m) return r.fulfill({ contentType: 'text/javascript', body: !m[1] && SHIMS[m[2]] ? SHIMS[m[2]] : readFileSync('node_modules/firebase/' + m[2], 'utf8') });
+    if (/xlsx\/0\.18\.5\/xlsx\.full\.min\.js$/.test(r.request().url())) return r.fulfill({ contentType: 'text/javascript', body: readFileSync('node_modules/xlsx/dist/xlsx.full.min.js') });
     return r.abort();
   });
   const p = await ctx.newPage();
-  p.on('dialog', d => d.accept());
+  p.on('dialog', d => { if (process.env.DBG) console.log('  [dialog]', d.message().slice(0, 300)); d.accept(); });
+  if (process.env.DBG) p.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') console.log('  [console]', m.text().slice(0, 200)); });
   p.on('pageerror', e => { if (!/emailjs/i.test(e.message)) console.log('  [pageerror]', e.message); });
   return p;
 }
@@ -59,7 +62,8 @@ async function login(p, email) {
   await p.fill('#login-email', email); await p.fill('#login-pass', 'demo1234'); await p.click('#login-btn');
 }
 const inApp = p => p.waitForFunction(() => document.getElementById('main-app').style.display === 'flex', null, { timeout: 20000 });
-const loginError = p => p.waitForFunction(() => /disabled/i.test(document.getElementById('login-error').textContent) && document.getElementById('login-screen').style.display !== 'none', null, { timeout: 20000 });
+// Null-safe: the page may be reloading while this is checked
+const loginError = p => p.waitForFunction(() => { const e = document.getElementById('login-error'), s = document.getElementById('login-screen'); return !!e && !!s && /disabled/i.test(e.textContent) && s.style.display !== 'none'; }, null, { timeout: 20000 });
 
 try {
   const tech = await page();
@@ -105,6 +109,14 @@ try {
   await adm.evaluate(() => { closeM('m-sup'); openAudit(); });
   await adm.waitForSelector('#m-aud.open table', { timeout: 15000 });
   check('Old app: Audit Trail page lists the changes', /User disabled/.test(await adm.textContent('#aud-body')));
+  // Transaction history import on the old app (root transactions/, stock unchanged)
+  await adm.evaluate(() => document.querySelectorAll('.overlay.open').forEach(o => o.classList.remove('open')));
+  const hw = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(hw, XLSX.utils.aoa_to_sheet([['Date', 'Part Code', 'Part Name', 'Type', 'Qty', 'User', 'Machine', 'Note'], ['2026-01-05', 'MAINTEHQ00012', '', 'OUT', 1, 'Ali', 'PRESS 01', 'Worn'], ['05/03/2026', 'mainteHQ00012', '', 'IN', 4, 'Store', '', 'PO-1'], ['2026-04-01', 'NOPE', '', 'OUT', 1, '', '', '']]), 'Transactions');
+  await adm.setInputFiles('#imp-txn', { name: 'hist.xlsx', mimeType: 'application/octet-stream', buffer: XLSX.write(hw, { type: 'buffer', bookType: 'xlsx' }) });
+  await adm.waitForTimeout(2500);
+  const ht = (await db.collection('transactions').get()).docs.map(d => d.data()).filter(t => t.imported);
+  check('Old app: history import adds the matched rows (DD/MM date too), stock unchanged', ht.length === 2 && ht.some(t => t.type === 'in' && t.date === '2026-03-05' && t.qty === 4) && (await db.doc('parts/p1').get()).data().qty === 5, JSON.stringify(ht.map(t => t.date + ' ' + t.type)));
 } catch (e) { console.error('E2E error:', e); results.push(false); }
 await browser.close();
 try { process.kill(-server.pid); } catch (e) {}

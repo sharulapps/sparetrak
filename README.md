@@ -190,6 +190,20 @@ parts added / edited / deleted, stock IN / OUT / return / stocktake, OUT request
 
 Data: `tenants/{tid}/auditLog/{id}`. Rules: any member creates entries only in their own name with server time (`ts == request.time`); nobody can edit or delete; admin/manager read. **Re-publish firestore.rules after this change.**
 
+## Import Transaction History
+
+Reports → Import / Restore → **Import Transaction History (.xlsx)** (admin, manager). Loads past IN / OUT / RETURN records, e.g. from an old logbook.
+- Columns: Date, Part Code (or Part Name), Type (IN / OUT / RETURN), Qty, User, Machine, Note. Sheet named "Transactions" (else the first sheet). Dates as Excel dates, YYYY-MM-DD or DD/MM/YYYY.
+- **Stock is not changed** — these are history records; Import Excel Inventory sets the current stock.
+- Rows already in SpareTrack are skipped (same part, date, type, qty, machine, note — counted, so real repeats still import), unknown parts and bad rows are listed and skipped.
+- The audit trail gets one summary line, not one per row.
+
+## Demo data
+
+`demo/ABC_SpareTrack_Demo_Data.xlsx` — fictional company ABC Sdn Bhd: 100 spare parts with unit cost, min/max, location, supplier and lead time; 15 suppliers with contacts; ~18 months of IN / OUT / RETURN with machines and notes. Some parts end low / near / over max, some are dead stock, and machine parts have regular replacements so Lifespan, PM Schedule, Valuation and Budget all have content.
+Load it as admin: Reports → Import Excel Inventory, then Suppliers → Import Excel, then Reports → Import Transaction History (same file each time). Use a company on a paid plan (trial = 10 parts).
+Regenerate (dates end today): `npm run demo-data`. Test: `npm run e2e:demo`.
+
 ## Spare Part Budget
 
 **Reports → Spare Part Budget**: the next 12 months, per part = estimated use per year × Unit Cost.

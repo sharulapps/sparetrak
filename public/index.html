@@ -5970,6 +5970,7 @@ function audOld(col,id){
 // Build the log entry for one write (before it happens, so the old values are known)
 function audEntry(path,kind,data){
   const {col,id}=audSeg(path), type=AUD_COLS[col]; if(!type) return null;
+  if(audCtx==='import'&&type==='stock') return null;   // a history import is logged once, as a summary
   const old=kind==='create'?null:audOld(col,id), d=data||{};
   const e={type,col,docId:id,target:'',action:'',details:'',changes:[]};
   const nm=(old&&(old.name||old.partName||old.email))||d.name||d.partName||d.email||'';
@@ -6030,6 +6031,8 @@ function audWrite(orig,entries){
     Promise.resolve().then(()=>orig.addDoc(orig.collection(orig.db,'auditLog'),rec)).catch(err=>{ if(!audWarned){ audWarned=true; console.warn('Audit log not saved:',err&&(err.code||err.message)); } });
   }
 }
+// One entry written directly (e.g. a summary of a bulk import)
+function audLog(e){ audWrite(window._fs,[{col:'',docId:'',target:'',details:'',changes:[],...e}]); }
 function audWrap(orig){
   if(!orig||orig._audit) return orig;
   const F=Object.assign({},orig,{_audit:true});
@@ -6131,5 +6134,115 @@ document.getElementById('m-aud').addEventListener('click',e=>{if(e.target===docu
     b.style.display=audCanView()?'':'none';
   }
   addNav(); setInterval(addNav,3000);
+})();
+</script>
+
+<!-- ═══ IMPORT TRANSACTION HISTORY: past IN / OUT / RETURN records from Excel (stock is not changed) ═══ -->
+<input type="file" id="imp-txn" accept=".xls,.xlsx,.csv" style="display:none" onchange="importTxnHistory(this.files[0]);this.value=''">
+<script>
+function txiCanImport(){ return !!(typeof currentUser!=='undefined'&&currentUser&&['admin','manager'].includes(currentUser.role)); }
+function txiCol(h){
+  h=String(h||'').toLowerCase().trim();
+  if(/^(date|tarikh|trans.*date|txn date)/.test(h)) return 'date';
+  if(/code|kod|part ?no|item ?no/.test(h)) return 'code';
+  if(/^type|jenis|in ?\/ ?out|movement|direction/.test(h)) return 'type';
+  if(/^(qty|quantity|kuantiti|jumlah)/.test(h)) return 'qty';
+  if(/machine|mesin|m\/c|equipment/.test(h)) return 'machine';
+  if(/note|remark|catatan|reason|sebab/.test(h)) return 'note';
+  if(/^(user|by|staff|pengguna|taken|requested|issued)/.test(h)) return 'user';
+  if(/part|item|desc|nama|name/.test(h)) return 'name';
+  return null;
+}
+function txiDate(v){
+  if(v==null||v==='') return '';
+  if(typeof v==='number'&&v>20000&&v<80000) return new Date(Math.round((v-25569)*864e5)).toISOString().slice(0,10);
+  const s=String(v).trim(); let m;
+  if((m=s.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/))) return m[1]+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0');
+  if((m=s.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})/))) return m[3]+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0');   // DD/MM/YYYY
+  return '';
+}
+function txiType(v,qty){
+  const s=String(v||'').toLowerCase().trim();
+  if(/^(ret|rtn|pulang)/.test(s)) return 'return';
+  if(/^(in|masuk|receiv|terima|\+)/.test(s)) return 'in';
+  if(/^(out|keluar|issue|guna|-)/.test(s)) return 'out';
+  if(!s&&qty<0) return 'out';
+  if(!s&&qty>0) return 'in';
+  return '';
+}
+function txiParse(wb){
+  const sn=wb.SheetNames.find(n=>/trans|in.?out|history|movement/i.test(n))||wb.SheetNames[0];
+  const aoa=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,defval:'',raw:true});
+  const hi=aoa.findIndex(r=>{ const c=r.map(txiCol); return c.includes('date')&&c.includes('qty')&&(c.includes('code')||c.includes('name')); });
+  if(hi<0) return {err:'Sheet "'+sn+'" needs the columns Date, Qty and Part Code (or Part Name), plus Type (IN / OUT / RETURN).'};
+  const map=aoa[hi].map(txiCol);
+  const byCode=new Map(), byName=new Map();
+  (typeof parts!=='undefined'?parts:[]).forEach(p=>{ if(p.code) byCode.set(String(p.code).trim().toLowerCase(),p); byName.set(String(p.name||'').trim().toLowerCase(),p); });
+  const ok=[], bad=[], notFound=new Map();
+  aoa.slice(hi+1).forEach((r,i)=>{
+    const o={}; map.forEach((k,j)=>{ if(k&&!(k in o)) o[k]=r[j]; });
+    if(!String(o.code||'').trim()&&!String(o.name||'').trim()) return;
+    const rowNo=hi+i+2, q=Number(o.qty), date=txiDate(o.date), type=txiType(o.type,q);
+    const p=(o.code&&byCode.get(String(o.code).trim().toLowerCase()))||(o.name&&byName.get(String(o.name).trim().toLowerCase()));
+    if(!p){ const k=String(o.code||o.name).trim(); notFound.set(k,(notFound.get(k)||0)+1); return; }
+    if(!date||!type||!isFinite(q)||q===0){ bad.push(rowNo); return; }
+    ok.push({partId:p.id,partName:p.name,type,qty:Math.abs(q),date,user:String(o.user||'').trim()||'Imported',machine:String(o.machine||'').trim(),note:String(o.note||'').trim()});
+  });
+  return {sheet:sn,ok,bad,notFound};
+}
+const txiKey=t=>[t.partId,t.date,t.type,t.qty,(t.machine||'').toLowerCase(),(t.note||'').toLowerCase()].join('|');
+async function importTxnHistory(file){
+  if(!file) return;
+  if(!txiCanImport()){ toast('Only admin and manager can import transaction history'); return; }
+  if(typeof XLSX==='undefined'){ toast('Excel library not loaded yet, try again'); return; }
+  if(!useCloud){ toast('Sign in to import transaction history'); return; }
+  let r;
+  try{ r=txiParse(XLSX.read(await file.arrayBuffer(),{type:'array'})); }catch(e){ toast('Could not read the file: '+e.message); return; }
+  if(r.err){ alert(r.err); return; }
+  // Skip records already in the app (same part, date, type, qty, machine and note)
+  // Counted, so two real identical OUTs on one day both import, and the same file twice adds nothing
+  const have=new Map(); (typeof transactions!=='undefined'?transactions:[]).forEach(t=>{ const k=txiKey(t); have.set(k,(have.get(k)||0)+1); });
+  const rows=[]; let dup=0;
+  for(const t of r.ok){ const k=txiKey(t), c=have.get(k)||0; if(c>0){ have.set(k,c-1); dup++; continue; } rows.push(t); }
+  const nf=[...r.notFound.entries()];
+  const msg='Import transaction history from "'+file.name+'" (sheet "'+r.sheet+'")?\n\n'
+    +rows.length+' record(s) to add'+(rows.length?' ('+['in','out','return'].map(k=>[k,rows.filter(t=>t.type===k).length]).filter(x=>x[1]).map(x=>x[1]+' '+x[0].toUpperCase()).join(', ')+')':'')+'\n'
+    +(dup?dup+' already in SpareTrack (skipped)\n':'')
+    +(nf.length?nf.reduce((a,x)=>a+x[1],0)+' row(s) for '+nf.length+' part(s) not found (skipped): '+nf.slice(0,5).map(x=>x[0]).join(', ')+(nf.length>5?'…':'')+'\n':'')
+    +(r.bad.length?r.bad.length+' row(s) with a bad date / type / qty (skipped), e.g. row '+r.bad.slice(0,5).join(', ')+'\n':'')
+    +'\nThese are history records: current stock is NOT changed. Import Excel Inventory sets the current stock.';
+  if(!rows.length){ alert(msg.replace(/\?\n/,'\n').replace(/\n\nThese are[\s\S]*$/,'')+'\n\nNothing to import.'); return; }
+  if(!confirm(msg)) return;
+  rows.sort((a,b)=>a.date.localeCompare(b.date));
+  const F=window._fs, base=Date.now()-rows.length;
+  let n=0;
+  if(typeof audCtx!=='undefined') audCtx='import';
+  try{
+    toast('Importing '+rows.length+' record(s)...');
+    if(F.writeBatch&&F.newDoc){
+      for(let i=0;i<rows.length;i+=400){
+        const b=F.writeBatch(F.db);
+        rows.slice(i,i+400).forEach((t,j)=>b.set(F.newDoc('transactions'),{...t,createdAt:base+i+j,imported:true}));
+        await b.commit(); n=Math.min(rows.length,i+400);
+      }
+    }else{
+      for(let i=0;i<rows.length;i+=25){
+        await Promise.all(rows.slice(i,i+25).map((t,j)=>F.addDoc(F.collection(F.db,'transactions'),{...t,createdAt:base+i+j,imported:true})));
+        n=Math.min(rows.length,i+25);
+      }
+    }
+  }catch(e){ toast('Imported '+n+' of '+rows.length+', then stopped: '+(e.code||e.message)); }
+  finally{ if(typeof audCtx!=='undefined') audCtx=null; }
+  if(n&&typeof audLog==='function') audLog({type:'stock',action:'Transactions imported',target:file.name,details:n+' history record(s), '+rows[0].date+' to '+rows[n-1].date});
+  if(typeof refresh==='function') try{ refresh(); }catch(e){}
+  if(n===rows.length) toast(n+' transaction record(s) imported ✓');
+}
+// Button in Reports > Import / Restore, under Import Excel Inventory
+(function(){
+  const after=document.getElementById('imp-excel'); if(!after||document.getElementById('imp-txn-btn')) return;
+  const b=document.createElement('button'); b.className='exp-btn'; b.id='imp-txn-btn';
+  b.onclick=()=>document.getElementById('imp-txn').click();
+  b.innerHTML='<svg viewBox="0 0 24 24"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>Import Transaction History (.xlsx)';
+  after.parentNode.insertBefore(b,after.nextSibling);
 })();
 </script>
