@@ -5688,7 +5688,7 @@ function supWa(phone){ let d=String(phone||'').replace(/\D/g,''); if(!d) return 
 async function openSuppliers(){
   document.getElementById('m-sup').classList.add('open');
   document.getElementById('sup-body').innerHTML='<div class="empty" style="padding:24px 0">Loading...</div>';
-  try{ await loadSuppliers(true); }catch(e){ document.getElementById('sup-body').innerHTML='<div class="empty" style="padding:24px 0">Could not load suppliers: '+supEsc(e.code||e.message)+'</div>'; return; }
+  try{ await loadSuppliers(true); }catch(e){ document.getElementById('sup-body').innerHTML='<div class="empty" style="padding:24px 0">Could not load suppliers: '+supEsc(e.code||e.message)+(/permission/i.test(e.code||e.message)?'<br><br>The database rules do not allow suppliers yet. The system owner must publish the latest firestore.rules in Firebase Console → Firestore → Rules.':'')+'</div>'; return; }
   supList();
 }
 function supList(){
@@ -6097,7 +6097,7 @@ async function openAudit(){
     const q=F.where&&F.limit?F.query(col,F.where('at','>=',since),F.orderBy('at','desc'),F.limit(2000)):F.query(col,F.orderBy('at','desc'));
     const s=await F.getDocs(q);
     audRows=s.docs.map(d=>({...d.data(),id:d.id})).filter(r=>r.at>=since).sort((a,b)=>b.at-a.at);
-  }catch(e){ body.innerHTML='<div class="empty" style="padding:24px 0">Could not load the audit trail: '+supEsc(e.code||e.message)+'</div>'; return; }
+  }catch(e){ body.innerHTML='<div class="empty" style="padding:24px 0">Could not load the audit trail: '+supEsc(e.code||e.message)+(/permission/i.test(e.code||e.message)?'<br><br>The database rules do not allow the audit trail yet. The system owner must publish the latest firestore.rules in Firebase Console → Firestore → Rules.':'')+'</div>'; return; }
   audRender();
 }
 function audFiltered(){
