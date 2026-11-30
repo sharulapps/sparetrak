@@ -5635,6 +5635,7 @@ document.getElementById('m-pdf').addEventListener('click',e=>{if(e.target===docu
 #m-sup .sup-chip b{color:var(--text)} #m-sup .sup-chip.warn{background:#FEF2F2;color:#B91C1C} #m-sup .sup-chip.warn b{color:inherit}
 #m-sup .sup-links{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
 #m-sup .sup-links a{display:inline-flex;align-items:center;gap:6px;padding:8px 12px;border-radius:10px;border:1px solid var(--border2);text-decoration:none;color:var(--navy);font-size:13px;font-weight:600;background:#fff}
+#m-sup .sup-links a.sup-off{opacity:.45;border-style:dashed}
 #m-sup .sup-info{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px 14px;font-size:13px;margin:8px 0 6px}
 #m-sup .sup-info small{display:block;font-size:11px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:.4px}
 #m-sup .sup-tbl{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:6px}
@@ -5728,6 +5729,11 @@ async function supImportFromParts(){
   await loadSuppliers(true); supList();
   if(n) toast(n+' supplier(s) added ✓ — tap one to add phone and email');
 }
+// Contact button with no number / email yet: shown greyed; tapping it opens Edit (or says what is missing)
+function supNoLink(label,field,id,ed){
+  const what=field==='email'?'email':'phone number';
+  return `<a href="#" class="sup-off" title="No ${what} yet" onclick="${ed?`supForm('${supEsc(id)}');setTimeout(()=>{const f=document.getElementById('sf-${field}');if(f)f.focus();},50)`:`toast('No ${what} for this supplier yet')`};return false">${label}</a>`;
+}
 function supDetail(id){
   const s=(suppliers||[]).find(x=>x.id===id); if(!s) return;
   const st=supStats(s), ps=supParts(s), ed=supCanEdit(), wa=supWa(s.phone);
@@ -5736,13 +5742,13 @@ function supDetail(id){
   document.getElementById('sup-body').innerHTML=`
     <button class="act" onclick="supList()" style="padding:7px 12px;margin-bottom:8px">‹ All suppliers</button>
     <div class="sup-links">
-      ${s.phone?`<a href="tel:${supEsc(String(s.phone).replace(/[^\d+]/g,''))}">📞 Call</a>`:''}
-      ${wa?`<a href="${wa}" target="_blank" rel="noopener">💬 WhatsApp</a>`:''}
-      ${s.email?`<a href="mailto:${supEsc(s.email)}">✉ Email</a>`:''}
+      ${s.phone?`<a href="tel:${supEsc(String(s.phone).replace(/[^\d+]/g,''))}">📞 Call</a>`:supNoLink('📞 Call','phone',s.id,ed)}
+      ${wa?`<a href="${wa}" target="_blank" rel="noopener">💬 WhatsApp</a>`:supNoLink('💬 WhatsApp','phone',s.id,ed)}
+      ${s.email?`<a href="mailto:${supEsc(s.email)}">✉ Email</a>`:supNoLink('✉ Email','email',s.id,ed)}
       ${ed?`<a href="#" onclick="supForm('${supEsc(s.id)}');return false">✎ Edit</a>`:''}
     </div>
     <div class="sup-info">
-      ${[['Contact person',s.contact],['Phone',s.phone],['Email',s.email],['Lead time',s.leadTime],['Payment terms',s.terms],['Address',s.address],['Notes',s.notes]].filter(x=>x[1]).map(([l,v])=>`<div><small>${l}</small>${supEsc(v)}</div>`).join('')||'<div style="color:var(--text3)">No details yet.</div>'}
+      ${[['Contact person',s.contact],['Phone',s.phone],['Email',s.email],['Lead time',s.leadTime],['Payment terms',s.terms],['Address',s.address],['Notes',s.notes]].filter(x=>x[1]).map(([l,v])=>`<div><small>${l}</small>${supEsc(v)}</div>`).join('')||'<div style="color:var(--text3)">No contact details yet.'+(ed?' Tap ✎ Edit, or fill many at once with Excel template → Import Excel.':'')+'</div>'}
     </div>
     <div class="sup-chips"><span class="sup-chip">Parts <b>${st.parts}</b></span><span class="sup-chip">Stock value <b>${budRM(st.value)}</b></span>${st.reorder.length?`<span class="sup-chip warn">To reorder <b>${st.reorder.length}</b></span>`:''}</div>
     ${st.reorder.length?`<div class="sup-sec">To reorder from this supplier</div><table class="sup-tbl"><tr><th>Part</th><th>Code</th><th>Stock</th><th>Min / Max</th></tr>${st.reorder.map(p=>`<tr><td>${supEsc(p.name)}</td><td>${supEsc(p.code||'-')}</td><td><b>${supEsc(p.qty)}</b> ${supEsc(p.unit||'')}</td><td>${supEsc(p.min||0)} / ${supEsc(p.max||'-')}</td></tr>`).join('')}</table>`:''}
