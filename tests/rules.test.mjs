@@ -327,3 +327,22 @@ test('audit log: written in own name only, cannot be edited or deleted, read by 
   await assertFails(deleteDoc(doc(as('mnsb-admin'), 'tenants/mnsb/auditLog/a1')));
   await assertFails(setDoc(doc(as('mnsb-tech'), 'tenants/mnsb/auditLog/a1'), E('mnsb-tech', { action: 'overwrite' })));
 });
+
+// ── Deleting a company (platform owner) ─────────
+test('owner can read / delete company data only while the company is marked deleting', async () => {
+  await env.withSecurityRulesDisabled(async c => { await setDoc(doc(c.firestore(), 'platformAdmins/owner'), { name: 'Owner' }); });
+  const o = as('owner');
+  await assertFails(getDocs(collection(o, 'tenants/acme/parts')));
+  await assertFails(deleteDoc(doc(o, 'tenants/acme/parts/p1')));
+  await assertFails(updateDoc(doc(as('acme-admin'), 'tenants/acme'), { status: 'deleting' }));
+  await assertSucceeds(updateDoc(doc(o, 'tenants/acme'), { status: 'deleting' }));
+  await assertSucceeds(getDocs(collection(o, 'tenants/acme/parts')));
+  await assertSucceeds(deleteDoc(doc(o, 'tenants/acme/parts/p1')));
+  await assertSucceeds(deleteDoc(doc(o, 'tenants/acme/members/acme-tech')));
+  // members of that company lose access, other companies untouched
+  await assertFails(getDocs(collection(as('acme-admin'), 'tenants/acme/parts')));
+  await assertFails(deleteDoc(doc(o, 'tenants/mnsb/parts/p1')));
+  await assertFails(getDocs(collection(o, 'tenants/mnsb/parts')));
+  await assertSucceeds(deleteDoc(doc(o, 'userTenants/acme-tech')));
+  await assertSucceeds(deleteDoc(doc(o, 'tenants/acme')));
+});

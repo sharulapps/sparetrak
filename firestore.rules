@@ -42,6 +42,12 @@ service cloud.firestore {
     function tenantActive(tid) {
       return get(/databases/$(db)/documents/tenants/$(tid)).data.status == 'active';
     }
+    // A company being deleted by the platform owner (status 'deleting'): the owner may
+    // then read (for the backup) and delete everything under it. Never otherwise.
+    function tenantDeleting(tid) {
+      return isPlatformAdmin()
+        && get(/databases/$(db)/documents/tenants/$(tid)).data.status == 'deleting';
+    }
     function isMember(tid) {
       return signedIn()
         && exists(memberPath(tid))
@@ -146,6 +152,10 @@ service cloud.firestore {
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['userCount'])
             && request.resource.data.userCount == resource.data.get('userCount', 0) + 1
             && request.resource.data.userCount <= resource.data.get('maxUsers', 1000000));
+
+      match /{col}/{docId} {
+        allow read, delete: if tenantDeleting(tid);
+      }
 
       match /members/{uid} {
         // Users can always read their own record, so the app can say "disabled" clearly.

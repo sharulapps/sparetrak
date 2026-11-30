@@ -215,7 +215,8 @@ function render(){
     <td style="color:var(--text3);font-size:12px">${t.createdAt?new Date(t.createdAt).toLocaleDateString('en-MY'):'-'}</td>
     <td style="text-align:right;white-space:nowrap">${t.plan==='trial'?`<button class="btn ok" onclick="upgrade('${esc(t.id)}')">Upgrade</button> `:''}${t.status==='active'
       ?`<button class="btn danger" onclick="setStatus('${esc(t.id)}','suspended')">Suspend</button>`
-      :`<button class="btn ok" onclick="setStatus('${esc(t.id)}','active')">Activate</button>`}</td>
+      :t.status==='deleting'?`<button class="btn danger" onclick="deleteTenant('${esc(t.id)}')">Continue delete</button>`
+      :`<button class="btn ok" onclick="setStatus('${esc(t.id)}','active')">Activate</button> <button class="btn danger" onclick="deleteTenant('${esc(t.id)}')">Delete</button>`}</td>
   </tr>`).join('');
 }
 async function upgrade(id){
@@ -227,9 +228,50 @@ async function upgrade(id){
 }
 async function setStatus(id,status){
   const t=tenants.find(x=>x.id===id);
-  if(status==='suspended'&&!confirm('Suspend '+t.name+'? All of its users lose access immediately. Data is kept.'))return;
+  if(status==='suspended'&&!confirm('Suspend '+t.name+'? All of its users lose access immediately. Data is kept.\n\nTo remove the company for good, suspend it first, then use Delete.'))return;
   await F.updateDoc(F.doc(db,'tenants',id),{status});
   toast(t.name+(status==='active'?' activated':' suspended'));
+  loadTenants();
+}
+
+// Delete a company for good. Only a suspended company (or one already being deleted).
+// 1) mark it 'deleting' (rules then let the owner read + delete its data), 2) download a JSON
+// backup of everything, 3) delete every document and the users' company links, 4) the company.
+// Login accounts (Firebase Authentication) stay; remove them in the Firebase console if wanted.
+const TENANT_COLS=['parts','transactions','approvals','suppliers','auditLog','deletions','members'];
+async function deleteTenant(id){
+  const t=tenants.find(x=>x.id===id); if(!t) return;
+  if(t.status==='active'){ toast('Suspend the company first'); return; }
+  const typed=prompt('DELETE '+t.name+' ('+t.id+') FOR GOOD?\n\nAll parts, transactions, requests, suppliers, audit trail and users of this company are removed. This cannot be undone. A backup file (JSON) is downloaded first.\n\nType the company ID to confirm:  '+t.id);
+  if(typed==null) return;
+  if(typed.trim()!==t.id){ toast('Company ID does not match — nothing deleted'); return; }
+  try{
+    if(t.status!=='deleting') await F.updateDoc(F.doc(db,'tenants',id),{status:'deleting',deletingAt:Date.now(),deletingBy:auth.currentUser.uid});
+    toast('Reading data for the backup...');
+    const backup={tenantId:id,tenant:{...t},exportedAt:new Date().toISOString()}, refs=[];
+    delete backup.tenant.users; delete backup.tenant.activeUsers;
+    for(const c of TENANT_COLS){
+      const snap=await F.getDocs(F.collection(db,'tenants',id,c));
+      backup[c]=snap.docs.map(d=>({id:d.id,...d.data()}));
+      snap.docs.forEach(d=>refs.push(d.ref));
+    }
+    const blob=new Blob([JSON.stringify(backup,(k,v)=>v&&typeof v.toMillis==='function'?v.toMillis():v,1)],{type:'application/json'});
+    const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='SpareTrack_backup_'+id+'_'+new Date().toISOString().slice(0,10)+'.json'; a.click();
+    // The users' links to this company (only those that still point here)
+    for(const m of backup.members){
+      const ut=await F.getDoc(F.doc(db,'userTenants',m.id)).catch(()=>null);
+      if(ut&&ut.exists()&&ut.data().tenantId===id) refs.push(ut.ref);
+    }
+    for(let i=0;i<refs.length;i+=400){
+      const b=F.writeBatch(db); refs.slice(i,i+400).forEach(r=>b.delete(r)); await b.commit();
+      toast('Deleting... '+Math.min(refs.length,i+400)+' / '+refs.length);
+    }
+    await F.deleteDoc(F.doc(db,'tenants',id));
+    toast(t.name+' deleted ('+refs.length+' records). Backup downloaded.');
+  }catch(e){
+    console.error(e);
+    alert('Delete stopped: '+(e.code||e.message)+'\n\nThe company stays marked "deleting" (its users cannot sign in). Click "Continue delete" to finish.'+(/permission/i.test(e.code||e.message)?'\n\nIf this says permission-denied, publish the latest firestore.rules in the Firebase console first.':''));
+  }
   loadTenants();
 }
 

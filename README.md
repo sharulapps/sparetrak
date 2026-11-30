@@ -165,6 +165,15 @@ Max Stock, supplier, cost, signature lines), Stock valuation, PM schedule, Spare
 on the reports is set in the dialog (remembered per device). jsPDF 2.5.1 + autoTable 3.8.2 from cdnjs,
 loaded only when a report is made.
 
+## Deleting a company (platform owner)
+
+Platform Console: **Suspend** the company first, then **Delete** appears. Type the company ID to confirm.
+1. The company is marked `deleting` (its users can no longer sign in; the rules then let the platform owner read and delete its data — only in this state).
+2. A JSON backup of all its data (parts, transactions, requests, suppliers, audit trail, members) downloads.
+3. Every document, the users' company links (`userTenants`) and the company itself are deleted. Permanent — Spark plan has no backups.
+If it stops midway the row shows **Continue delete**. Login accounts stay in Firebase Authentication; delete them in the Firebase console if needed (the app says "not linked to any company").
+Needs the latest firestore.rules published. Test: `npm run e2e:delete-company`.
+
 ## Suppliers
 
 Menu → **Suppliers**. One record per supplier: contact person, phone, email, lead time, payment terms, address, notes.

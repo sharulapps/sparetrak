@@ -1,7 +1,7 @@
 {
   "name": "sparetrak",
   "version": "1.0.0",
-  "description": "SpareTrack v2 \u2014 spare part management (Firebase + Cloudflare Pages)",
+  "description": "SpareTrack v2 — spare part management (Firebase + Cloudflare Pages)",
   "scripts": {
     "test": "firebase emulators:exec --only firestore --project demo-sparetrack-rules \"node --test tests/rules.test.mjs\"",
     "emulators": "firebase emulators:start --only firestore,auth --project demo-sparetrack",
@@ -19,7 +19,8 @@
     "e2e:v1-users": "firebase emulators:exec --config tools/v1-emulator/firebase.json --only firestore,auth --project demo-v1 \"node tools/e2e-v1-users.mjs\"",
     "e2e:modules": "firebase emulators:exec --only firestore,auth --project demo-sparetrack \"node tools/e2e-modules.mjs\"",
     "e2e:demo": "firebase emulators:exec --only firestore,auth --project demo-sparetrack \"node tools/e2e-demo.mjs\"",
-    "demo-data": "node tools/make-demo-data.mjs"
+    "demo-data": "node tools/make-demo-data.mjs",
+    "e2e:delete-company": "firebase emulators:exec --only firestore,auth --project demo-sparetrack \"node tools/e2e-delete-company.mjs\""
   },
   "keywords": [],
   "author": "",
