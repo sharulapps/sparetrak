@@ -44,6 +44,9 @@ try {
   const mgr = await phone('manager@mnsb.test');
   await mgr.evaluate(() => tab('stk', document.querySelector('.nav-btn[onclick*="stk"]')));
   check('Stocktake screen has a Team stocktake button', await mgr.evaluate(() => !!document.getElementById('ts-start')));
+  await mgr.evaluate(() => startStocktake());
+  check('…still visible while a single-person stocktake is running', await mgr.evaluate(() => document.getElementById('stk-active').style.display === 'block' && document.getElementById('ts-start').offsetParent !== null));
+  await mgr.evaluate(() => cancelStocktake());
   await mgr.evaluate(() => openTeamStk());
   await mgr.waitForSelector('#m-tstk .ts-inc');
   check('Start screen: categories to include, no PIC to assign', await mgr.evaluate(() => document.querySelectorAll('#m-tstk .ts-inc').length === 3 && !document.querySelector('#m-tstk select.ts-pic')));

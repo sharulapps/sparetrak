@@ -6591,7 +6591,8 @@ function tsBanner(){
     const h=document.getElementById(host); if(!h) return; let b=document.getElementById(id);
     const want=s&&(always||!(typeof can==='function'&&can('stocktake')));
     if(!want){ if(b) b.remove(); return; }
-    if(!b){ b=document.createElement('div'); b.id=id; b.className='ts-banner'; h.insertBefore(b,h.firstChild); }
+    // On the Stocktake tab the banner sits above both the idle and the running screen
+    if(!b){ b=document.createElement('div'); b.id=id; b.className='ts-banner'; host==='stk-idle'?h.parentNode.insertBefore(b,h):h.insertBefore(b,h.firstChild); }
     b.innerHTML=`<span style="flex:1;min-width:0"><b>Team stocktake in progress (${tsE(s.date)})</b> · ${mine.length?'You are counting: '+mine.map(tsE).join(', '):'Choose a category to count'}</span><button class="act" onclick="openTeamStk()" style="padding:8px 14px">Open</button>`;
   });
 }
@@ -6600,7 +6601,8 @@ function tsBanner(){
   if(idle&&!document.getElementById('ts-start')){
     const b=document.createElement('button'); b.id='ts-start'; b.className='act'; b.style.cssText='width:100%;justify-content:center;padding:12px;margin-bottom:12px;font-weight:600';
     b.textContent='👥 Team stocktake (each person picks categories)'; b.onclick=openTeamStk;
-    const solo=idle.querySelector('.sub-btn'); solo?solo.parentNode.insertBefore(b,solo.nextSibling):idle.appendChild(b);
+    // Above both the idle and the running single-person screen, so it is always reachable
+    idle.parentNode.insertBefore(b,idle);
   }
   document.getElementById('m-tstk').addEventListener('click',e=>{ if(e.target.id==='m-tstk') closeM('m-tstk'); });
   setInterval(()=>{ if(!tsUnsubS&&tsMe().uid&&window._fs&&typeof parts!=='undefined'&&parts.length) tsWatch(); if(tsOpen) tsBanner(); },2000);
