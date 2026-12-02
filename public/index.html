@@ -2697,7 +2697,19 @@ function openDupCheck(){
 }
 document.querySelectorAll('.overlay').forEach(m=>m.addEventListener('click',e=>{if(e.target===m)m.classList.remove('open');}));
 
+function fsRecover(){
+  try{
+    const last=Number(sessionStorage.getItem('st_fs_recover')||0);
+    if(Date.now()-last<15000) return false;   // no reload loop
+    sessionStorage.setItem('st_fs_recover',String(Date.now()));
+  }catch(e){}
+  setTimeout(()=>location.reload(),1200);
+  return true;
+}
+window.addEventListener('pageshow',e=>{ if(e.persisted&&window._fsTerminated) location.reload(); });
+window.addEventListener('unhandledrejection',e=>{ const m=String(e.reason&&(e.reason.message||e.reason)||''); if(/already been terminated/i.test(m)) fsRecover(); });
 function toast(msg){
+  if(/already been terminated/i.test(String(msg))&&fsRecover()) msg='Connection reset. Reloading SpareTrack… please submit again.';
   const t=document.getElementById('toast');
   t.textContent=msg;t.classList.add('show');
   clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('show'),2500);
@@ -3607,6 +3619,7 @@ function applyRoleUI(){
 
 // ── LOGIN / LOGOUT ────────────────────────
 async function doLogin(){
+  if(window._fsTerminated){ location.reload(); return; }
   const email = document.getElementById('login-email').value.trim();
   const pass  = document.getElementById('login-pass').value;
   const errEl = document.getElementById('login-error');
@@ -3638,9 +3651,14 @@ async function doLogout(){
   }
   // Remove this company's cached data from the device before the next user signs in
   try{ ['sp_parts','sp_txn','sp_stk','sp_ntfy_alert_date'].forEach(k=>localStorage.removeItem(tenantKey(k))); }catch(e){}
-  try{ const f=window._fs; await f.terminate(f.db); await f.clearIndexedDbPersistence(f.db); }catch(e){}
-  try{ stopSync(); sync.tid=null; await idbClear(); }catch(e){}
-  location.reload();
+  // After terminate() this page can no longer use Firestore, so it must reload.
+  // The cleanup may hang on some phones (iOS PWA): cap it, then always reload.
+  window._fsTerminated=true;
+  const cleanup=(async()=>{
+    try{ const f=window._fs; await f.terminate(f.db); await f.clearIndexedDbPersistence(f.db); }catch(e){}
+    try{ stopSync(); sync.tid=null; await idbClear(); }catch(e){}
+  })();
+  try{ await Promise.race([cleanup,new Promise(r=>setTimeout(r,3000))]); }finally{ location.reload(); }
 }
 
 // ── USER MANAGEMENT ───────────────────────
