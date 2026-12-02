@@ -6470,7 +6470,7 @@ function tsRender(){
       return `<div class="ts-row ${c?(v===0?'done':'diff'):''} ${ok?'tap':'locked'}" ${ok?`onclick="tsStartCount('${tsJs(p.id)}')"`:''}>
         <div style="flex:1;min-width:0"><div class="ts-name">${tsE(p.name)}</div>
         <div class="ts-sub">${tsE(p.code||'-')} · ${tsE(cat)} · ${tsE(p.loc||'-')}${c?` · counted by ${tsE(c.countedBy||'')}`:(ok?'':(k?' · '+tsE(k.name):' · take this category to count'))}</div></div>
-        <div class="ts-val"><b style="color:${v===null?'var(--text3)':v===0?'var(--green-text)':v>0?'var(--blue)':'var(--red-text)'}">${c?c.actualQty:'–'}</b><span style="font-size:11px;color:var(--text3)">${c?(v===0?'match':(v>0?'+':'')+v):'system '+tsE(p.qty)}</span></div></div>`; }).join('')
+        <div class="ts-val"><b style="color:${v===null?'var(--text3)':v===0?'var(--green-text)':v>0?'var(--blue)':'var(--red-text)'}">${c?c.actualQty:'–'}</b><span style="font-size:11px;color:var(--text3)">${c?(v===0?'match':(v>0?'+':'')+v):'not counted'}</span></div></div>`; }).join('')
       :'<div class="empty" style="padding:16px 0">'+(tsView.filter==='pending'?'All parts here are counted ✓':'No parts')+'</div>'}
     ${tsIsLead()?`<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px">
       <button class="sub-btn" style="flex:2;margin:0" onclick="tsFinalize()">Finalize & adjust stock (${counted}/${list.length} counted)</button>
@@ -6495,12 +6495,21 @@ function tsCountForm(pid){
   const p=(typeof parts!=='undefined'?parts:[]).find(x=>String(x.id)===String(pid)); if(!p) return '';
   const c=tsCounts[pid];
   return `<div class="ts-count"><div class="ts-name" style="white-space:normal">${tsE(p.name)}</div>
-    <div class="ts-sub">${tsE(p.code||'-')} · ${tsE(p.loc||'-')} · system <b>${tsE(p.qty)}</b> ${tsE(p.unit||'')}</div>
-    <div style="margin-top:10px"><label style="font-size:12px;color:var(--text2)">Actual qty counted</label><input id="ts-actual" type="number" min="0" inputmode="numeric" value="${c?c.actualQty:''}"></div>
+    <div class="ts-sub">${tsE(p.code||'-')} · ${tsE(p.loc||'-')} · unit: ${tsE(p.unit||'-')}</div>
+    <div style="margin-top:10px"><label style="font-size:12px;color:var(--text2)">Actual qty counted</label><input id="ts-actual" type="number" min="0" inputmode="numeric" value="${c?c.actualQty:''}" oninput="tsShowVar('${tsJs(pid)}')"></div>
+    <div id="ts-var" style="text-align:center;font-size:15px;font-weight:700;margin-top:8px;min-height:22px"></div>
     <input id="ts-note" placeholder="Note (optional)" value="${tsE(c?c.note||'':'')}" style="margin-top:8px;font-size:14px;font-weight:400;text-align:left">
     <div style="display:flex;gap:8px;margin-top:10px"><button class="act" style="flex:1;justify-content:center" onclick="tsEdit=null;tsRender()">Back</button><button class="sub-btn" style="flex:2;margin:0" onclick="tsSaveCount('${tsJs(pid)}')">Save count</button></div></div>`;
 }
-function tsStartCount(pid){ tsEdit=pid; tsRender(); setTimeout(()=>{ const e=document.getElementById('ts-actual'); if(e){ e.focus(); e.scrollIntoView({block:'center'}); } },50); }
+function tsShowVar(pid){
+  const el=document.getElementById('ts-var'), n=parseInt(document.getElementById('ts-actual').value);
+  const p=parts.find(x=>String(x.id)===String(pid)); if(!el||!p) return;
+  if(isNaN(n)||n<0){ el.textContent=''; return; }
+  const v=n-(Number(p.qty)||0);
+  el.textContent=v===0?'✓ Match':'Variance '+(v>0?'+':'')+v;
+  el.style.color=v===0?'var(--green-text)':v>0?'var(--blue)':'var(--red-text)';
+}
+function tsStartCount(pid){ tsEdit=pid; tsRender(); setTimeout(()=>{ const e=document.getElementById('ts-actual'); if(e){ e.focus(); e.scrollIntoView({block:'center'}); } tsShowVar(pid); },50); }
 async function tsSaveCount(pid){
   const n=parseInt(document.getElementById('ts-actual').value);
   if(isNaN(n)||n<0){ toast('Enter the actual quantity'); return; }

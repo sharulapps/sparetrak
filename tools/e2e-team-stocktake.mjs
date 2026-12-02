@@ -34,8 +34,13 @@ async function phone(email) {
   await p.waitForTimeout(800);
   return p;
 }
+const blind = {};
 async function count(p, code, n) {
   await p.evaluate(c => tsStartCount(parts.find(x => x.code === c).id), code);
+  if (code === 'MAINTE00311') {
+    blind.form = await p.textContent('#m-tstk .ts-count');
+    await p.fill('#ts-actual', String(n)); blind.var = (await p.textContent('#ts-var')).trim();
+  }
   await p.fill('#ts-actual', String(n));
   await p.evaluate(c => tsSaveCount(parts.find(x => x.code === c).id), code);
   await p.waitForTimeout(600);
@@ -66,6 +71,9 @@ try {
   check('After Take: "My categories" lists only ALL M/C', shown.length === 2 && shown.every(t => /ALL M\/C/.test(t)), String(shown.length));
   await count(tech, 'MAINTE00311', 10);   // fuse: system 12 → counted 10
   await count(tech, 'MAINTE00020', 3);    // 100ET: match
+  check('Blind count: system qty (12) not shown before entering the count', !/\b12\b/.test(blind.form) && !/system/i.test(blind.form), blind.form.replace(/\s+/g, ' ').slice(0, 120));
+  check('Variance shows as soon as the actual qty is typed (10 → −2)', blind.var === 'Variance -2', blind.var);
+  check('List rows do not show system qty for parts not counted', await tech.evaluate(() => { tsView.filter = 'pending'; tsView.cat = 'all'; tsRender(); const t = document.getElementById('ts-body').textContent; tsView.cat = 'mine'; tsRender(); return !/system \d/.test(t); }));
   await tech.screenshot({ path: 'screenshots/98-team-stocktake-pic.png' });
 
   // The manager picks W/JET; ALL M/C is shown as taken by the technician and cannot be taken again
