@@ -6358,7 +6358,7 @@ async function importTxnHistory(file){
 })();
 </script>
 
-<!-- ═══ TEAM STOCKTAKE: several PICs count at the same time, each on their own categories (shared in the cloud) ═══ -->
+<!-- ═══ TEAM STOCKTAKE: each person who signs in picks the categories they count (shared in the cloud) ═══ -->
 <style>
 #m-tstk{z-index:1050}
 #m-tstk .sheet{max-width:900px;max-height:94vh}
@@ -6393,95 +6393,119 @@ async function importTxnHistory(file){
 </div>
 </div>
 <script>
-let tsOpen=null, tsCounts={}, tsUnsubS=null, tsUnsubC=null, tsUsers=null, tsView={cat:'mine',filter:'pending',q:''}, tsEdit=null;
+// Team stocktake: one shared session; each person who signs in picks the categories they will count
+// (a category taken by someone is locked for others). Leads finalize.
+let tsOpen=null, tsCounts={}, tsClaims={}, tsUnsubS=null, tsUnsubC=null, tsUnsubK=null, tsView={cat:'mine',filter:'pending',q:''}, tsEdit=null;
 const TS_LEAD=['admin','manager','engineer'];
-function tsIsLead(){ return !!(typeof currentUser!=='undefined'&&currentUser&&TS_LEAD.includes(currentUser.role)); }
+const TS_START=['admin','manager','engineer','production','finance','purchasing'];
 function tsMe(){ return (typeof currentUser!=='undefined'&&currentUser)||{}; }
+function tsIsLead(){ return TS_LEAD.includes(tsMe().role); }
+function tsCanStart(){ return TS_START.includes(tsMe().role); }
 function tsCat(p){ return String(p.cat||'').trim()||'(No category)'; }
+function tsKey(c){ return encodeURIComponent(c).replace(/\./g,'%2E'); }   // category → doc id ("W/JET" has a slash)
 function tsE(v){ return typeof supEsc==='function'?supEsc(v):String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
-function tsPartsIn(s){ const cats=new Set(Object.keys(s.assign||{})); return (typeof parts!=='undefined'?parts:[]).filter(p=>cats.has(tsCat(p))); }
-function tsMyCats(s){ const me=tsMe().uid; return Object.entries(s.assign||{}).filter(([c,a])=>a&&a.uid===me).map(([c])=>c); }
-function tsCanCount(s,cat){ if(tsIsLead()) return true; const a=(s.assign||{})[cat]; return !!a&&(!a.uid||a.uid===tsMe().uid); }
+function tsJs(v){ return tsE(String(v).replace(/\\/g,'\\\\').replace(/'/g,"\\'")); }
+function tsCats(s){ return s.cats||Object.keys(s.assign||{}); }
+function tsPartsIn(s){ const cats=new Set(tsCats(s)); return (typeof parts!=='undefined'?parts:[]).filter(p=>cats.has(tsCat(p))); }
+function tsClaimOf(cat){ return tsClaims[tsKey(cat)]||null; }
+function tsMyCats(s){ const me=tsMe().uid; return tsCats(s).filter(c=>{ const k=tsClaimOf(c); return k&&k.uid===me; }); }
+function tsCanCount(cat){ if(tsIsLead()) return true; const k=tsClaimOf(cat); return !!k&&k.uid===tsMe().uid; }
 
-// Live: the open team stocktake (if any) and its counts
 function tsWatch(){
-  if(tsUnsubS||typeof window._fs==='undefined'||!window._fs||!tsMe().uid) return;
+  if(tsUnsubS||!window._fs||!tsMe().uid) return;
   const F=window._fs;
   try{
     tsUnsubS=F.onSnapshot(F.query(F.collection(F.db,'stocktakes'),F.where('status','==','open')),s=>{
       const d=s.docs.map(x=>({...x.data(),id:x.id})).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0))[0]||null;
-      if((d&&d.id)!==(tsOpen&&tsOpen.id)){ if(tsUnsubC){tsUnsubC();tsUnsubC=null;} tsCounts={}; if(d) tsUnsubC=F.onSnapshot(F.collection(F.db,'stocktakes',d.id,'counts'),c=>{ tsCounts={}; c.docs.forEach(x=>tsCounts[x.id]=x.data()); tsRender(); },()=>{}); }
+      if((d&&d.id)!==(tsOpen&&tsOpen.id)){
+        if(tsUnsubC){tsUnsubC();tsUnsubC=null;} if(tsUnsubK){tsUnsubK();tsUnsubK=null;}
+        tsCounts={}; tsClaims={}; tsEdit=null;
+        if(d){
+          tsUnsubC=F.onSnapshot(F.collection(F.db,'stocktakes',d.id,'counts'),c=>{ tsCounts={}; c.docs.forEach(x=>tsCounts[x.id]=x.data()); tsRender(); },()=>{});
+          tsUnsubK=F.onSnapshot(F.collection(F.db,'stocktakes',d.id,'claims'),c=>{ tsClaims={}; c.docs.forEach(x=>tsClaims[x.id]=x.data()); tsBanner(); tsRender(); },()=>{});
+        }
+      }
       tsOpen=d; tsBanner(); tsRender();
     },()=>{ tsUnsubS=null; });
   }catch(e){ tsUnsubS=null; }
 }
-async function tsLoadUsers(){
-  if(tsUsers) return tsUsers;
-  const F=window._fs, s=await F.getDocs(F.collection(F.db,'users'));
-  tsUsers=s.docs.map(d=>({uid:d.id,...d.data()})).filter(u=>u.status!=='disabled').sort((a,b)=>String(a.name||a.email).localeCompare(String(b.name||b.email)));
-  return tsUsers;
-}
-function openTeamStk(){ tsWatch(); document.getElementById('m-tstk').classList.add('open'); tsEdit=null; tsView.cat=tsIsLead()?'all':'mine'; tsRender(); }
+function openTeamStk(){ tsWatch(); document.getElementById('m-tstk').classList.add('open'); tsEdit=null; tsView.cat='mine'; tsView.filter='pending'; tsRender(); }
 
 function tsRender(){
   const m=document.getElementById('m-tstk'); if(!m||!m.classList.contains('open')) return;
   const body=document.getElementById('ts-body');
-  if(!tsOpen||tsReassign._s) return tsRenderNew(body);
-  const s=tsOpen, list=tsPartsIn(s), me=tsMe();
+  if(!tsOpen) return tsRenderNew(body);
+  const s=tsOpen, list=tsPartsIn(s), me=tsMe(), cats=tsCats(s).slice().sort(), mine=tsMyCats(s);
   document.getElementById('ts-title').textContent='Team Stocktake · '+s.date;
   const counted=list.filter(p=>tsCounts[p.id]).length, pct=list.length?Math.round(counted/list.length*100):0;
   const varN=list.filter(p=>tsCounts[p.id]&&tsCounts[p.id].variance!==0).length;
-  const mine=tsMyCats(s);
-  // which parts to show
+  const per=c=>{ const ps=list.filter(p=>tsCat(p)===c); return {total:ps.length,done:ps.filter(p=>tsCounts[p.id]).length,diff:ps.filter(p=>tsCounts[p.id]&&tsCounts[p.id].variance!==0).length}; };
+  // category chooser
+  const chooser=cats.map(c=>{ const k=tsClaimOf(c), st=per(c), mineC=k&&k.uid===me.uid;
+    const btn=!k?`<button class="act" style="padding:6px 14px" onclick="tsClaim('${tsJs(c)}')">Take</button>`
+      :mineC?`<button class="act" style="padding:6px 12px" onclick="tsRelease('${tsJs(c)}')">Release</button>`
+      :(tsIsLead()?`<button class="act" style="padding:6px 12px" onclick="tsRelease('${tsJs(c)}')">Free up</button>`:'');
+    return `<tr${mineC?' style="background:var(--blue-bg,#EAF1FE)"':''}><td><b>${tsE(c)}</b></td><td>${st.done}/${st.total}${st.total&&st.done===st.total?' ✓':''}</td><td>${k?(mineC?'<b>You</b>':tsE(k.name)):'<span style="color:var(--text3)">Available</span>'}</td><td style="text-align:right">${btn}</td></tr>`; }).join('');
   let show=list;
-  if(tsView.cat==='mine') show=show.filter(p=>mine.includes(tsCat(p))||(!s.assign[tsCat(p)].uid));
+  if(tsView.cat==='mine') show=show.filter(p=>mine.includes(tsCat(p)));
   else if(tsView.cat!=='all') show=show.filter(p=>tsCat(p)===tsView.cat);
   if(tsView.filter==='pending') show=show.filter(p=>!tsCounts[p.id]);
   if(tsView.filter==='diff') show=show.filter(p=>tsCounts[p.id]&&tsCounts[p.id].variance!==0);
   if(tsView.q) show=typeof searchParts==='function'?searchParts(show,tsView.q):show.filter(p=>(p.name+' '+p.code).toLowerCase().includes(tsView.q.toLowerCase()));
-  // progress per PIC
-  const byPic={};
-  Object.entries(s.assign).forEach(([cat,a])=>{ const k=a.uid||''; const ps=list.filter(p=>tsCat(p)===cat); byPic[k]=byPic[k]||{name:a.uid?a.name:'Anyone',cats:[],total:0,done:0,diff:0}; const b=byPic[k]; b.cats.push(cat); b.total+=ps.length; ps.forEach(p=>{ const c=tsCounts[p.id]; if(c){ b.done++; if(c.variance!==0) b.diff++; } }); });
-  const catOpts=Object.keys(s.assign).sort();
+  const noMine=tsView.cat==='mine'&&!mine.length;
   body.innerHTML=`
-    <div style="font-size:13px;color:var(--text2)">Started by <b>${tsE(s.createdByName||'')}</b>. Everyone counts on their own phone; counts are saved at once.</div>
     <div class="ts-bar"><i style="width:${pct}%"></i></div>
-    <div style="font-size:13px"><b>${counted}/${list.length}</b> counted (${pct}%) · ${varN} with variance</div>
-    ${mine.length?`<div class="ts-banner" style="margin-top:10px">Your categories: <b>${mine.map(tsE).join(', ')}</b></div>`:''}
+    <div style="font-size:13px"><b>${counted}/${list.length}</b> counted (${pct}%) · ${varN} with variance · started by ${tsE(s.createdByName||'')}</div>
+    <div class="ts-sec">1. Choose the categories you will count</div>
+    <div style="overflow-x:auto"><table><tr><th>Category</th><th>Counted</th><th>Counting</th><th></th></tr>${chooser}</table></div>
+    <div class="ts-sec">2. Count</div>
     ${tsEdit?tsCountForm(tsEdit):''}
     <div class="ts-ctl">
       <input id="ts-q" placeholder="Search part or code" value="${tsE(tsView.q)}" oninput="tsView.q=this.value;tsRender();const e=document.getElementById('ts-q');e.focus();e.setSelectionRange(e.value.length,e.value.length)">
-      <select onchange="tsView.cat=this.value;tsRender()"><option value="mine" ${tsView.cat==='mine'?'selected':''}>My categories</option><option value="all" ${tsView.cat==='all'?'selected':''}>All categories</option>${catOpts.map(c=>`<option value="${tsE(c)}" ${tsView.cat===c?'selected':''}>${tsE(c)}</option>`).join('')}</select>
+      <select onchange="tsView.cat=this.value;tsRender()"><option value="mine" ${tsView.cat==='mine'?'selected':''}>My categories</option><option value="all" ${tsView.cat==='all'?'selected':''}>All categories</option>${cats.map(c=>`<option value="${tsE(c)}" ${tsView.cat===c?'selected':''}>${tsE(c)}</option>`).join('')}</select>
       <select onchange="tsView.filter=this.value;tsRender()"><option value="pending" ${tsView.filter==='pending'?'selected':''}>Not counted</option><option value="all" ${tsView.filter==='all'?'selected':''}>All parts</option><option value="diff" ${tsView.filter==='diff'?'selected':''}>With variance</option></select>
     </div>
-    ${show.length?show.slice(0,300).map(p=>{ const c=tsCounts[p.id], cat=tsCat(p), ok=tsCanCount(s,cat), v=c?c.variance:null;
-      return `<div class="ts-row ${c?(v===0?'done':'diff'):''} ${ok?'tap':'locked'}" ${ok?`onclick="tsStartCount('${tsE(p.id)}')"`:''}>
+    ${noMine?'<div class="empty" style="padding:16px 0">Tap <b>Take</b> on a category above to start counting it.</div>'
+    :show.length?show.slice(0,300).map(p=>{ const c=tsCounts[p.id], cat=tsCat(p), ok=tsCanCount(cat), v=c?c.variance:null, k=tsClaimOf(cat);
+      return `<div class="ts-row ${c?(v===0?'done':'diff'):''} ${ok?'tap':'locked'}" ${ok?`onclick="tsStartCount('${tsJs(p.id)}')"`:''}>
         <div style="flex:1;min-width:0"><div class="ts-name">${tsE(p.name)}</div>
-        <div class="ts-sub">${tsE(p.code||'-')} · ${tsE(cat)} · ${tsE(p.loc||'-')}${c?` · counted by ${tsE(c.countedBy||'')}`:(ok?'':' · '+tsE((s.assign[cat]||{}).name||''))}</div></div>
+        <div class="ts-sub">${tsE(p.code||'-')} · ${tsE(cat)} · ${tsE(p.loc||'-')}${c?` · counted by ${tsE(c.countedBy||'')}`:(ok?'':(k?' · '+tsE(k.name):' · take this category to count'))}</div></div>
         <div class="ts-val"><b style="color:${v===null?'var(--text3)':v===0?'var(--green-text)':v>0?'var(--blue)':'var(--red-text)'}">${c?c.actualQty:'–'}</b><span style="font-size:11px;color:var(--text3)">${c?(v===0?'match':(v>0?'+':'')+v):'system '+tsE(p.qty)}</span></div></div>`; }).join('')
       :'<div class="empty" style="padding:16px 0">'+(tsView.filter==='pending'?'All parts here are counted ✓':'No parts')+'</div>'}
-    <div class="ts-sec">Progress by PIC</div>
-    <div style="overflow-x:auto"><table><tr><th>PIC</th><th>Categories</th><th>Counted</th><th>Variance</th></tr>
-    ${Object.values(byPic).map(b=>`<tr><td><b>${tsE(b.name)}</b></td><td>${b.cats.map(tsE).join(', ')}</td><td>${b.done}/${b.total}${b.total&&b.done===b.total?' ✓':''}</td><td>${b.diff}</td></tr>`).join('')}</table></div>
     ${tsIsLead()?`<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px">
       <button class="sub-btn" style="flex:2;margin:0" onclick="tsFinalize()">Finalize & adjust stock (${counted}/${list.length} counted)</button>
-      <button class="act" style="flex:1;justify-content:center" onclick="tsReassign()">Change PICs</button>
-      <button class="act" style="flex:1;justify-content:center;color:var(--red-text)" onclick="tsCancel()">Cancel stocktake</button></div>`:''}`;
+      <button class="act" style="flex:1;justify-content:center;color:var(--red-text)" onclick="tsCancel()">Cancel stocktake</button></div>`
+      :'<div style="font-size:12px;color:var(--text3);margin-top:14px">An admin, manager or engineer finalizes the stocktake when everyone is done.</div>'}`;
+}
+async function tsClaim(cat){
+  if(!tsOpen) return; const me=tsMe(), F=window._fs;
+  if(tsClaimOf(cat)){ toast(cat+' is already taken'); return; }
+  try{ await F.setDoc(F.doc(F.db,'stocktakes',tsOpen.id,'claims',tsKey(cat)),{cat,uid:me.uid,name:me.name||me.email||'',at:Date.now()}); }
+  catch(e){ toast(/permission/i.test(e.code||e.message)?cat+' was just taken by someone else':'Could not take '+cat+': '+(e.code||e.message)); return; }
+  tsClaims[tsKey(cat)]={cat,uid:me.uid,name:me.name||''}; tsView.cat='mine'; tsRender(); toast('You are counting '+cat+' ✓');
+}
+async function tsRelease(cat){
+  if(!tsOpen) return; const k=tsClaimOf(cat); if(!k) return;
+  if(k.uid!==tsMe().uid&&!confirm('Free up '+cat+'? '+k.name+' is counting it. Counts already saved are kept.')) return;
+  try{ const F=window._fs; await F.deleteDoc(F.doc(F.db,'stocktakes',tsOpen.id,'claims',tsKey(cat))); }
+  catch(e){ toast('Could not release: '+(e.code||e.message)); return; }
+  delete tsClaims[tsKey(cat)]; tsRender();
 }
 function tsCountForm(pid){
   const p=(typeof parts!=='undefined'?parts:[]).find(x=>String(x.id)===String(pid)); if(!p) return '';
   const c=tsCounts[pid];
   return `<div class="ts-count"><div class="ts-name" style="white-space:normal">${tsE(p.name)}</div>
     <div class="ts-sub">${tsE(p.code||'-')} · ${tsE(p.loc||'-')} · system <b>${tsE(p.qty)}</b> ${tsE(p.unit||'')}</div>
-    <div style="display:flex;gap:10px;margin-top:10px"><div style="flex:1"><label style="font-size:12px;color:var(--text2)">Actual qty counted</label><input id="ts-actual" type="number" min="0" inputmode="numeric" value="${c?c.actualQty:''}"></div></div>
+    <div style="margin-top:10px"><label style="font-size:12px;color:var(--text2)">Actual qty counted</label><input id="ts-actual" type="number" min="0" inputmode="numeric" value="${c?c.actualQty:''}"></div>
     <input id="ts-note" placeholder="Note (optional)" value="${tsE(c?c.note||'':'')}" style="margin-top:8px;font-size:14px;font-weight:400;text-align:left">
-    <div style="display:flex;gap:8px;margin-top:10px"><button class="act" style="flex:1;justify-content:center" onclick="tsEdit=null;tsRender()">Back</button><button class="sub-btn" style="flex:2;margin:0" onclick="tsSaveCount('${tsE(pid)}')">Save count</button></div></div>`;
+    <div style="display:flex;gap:8px;margin-top:10px"><button class="act" style="flex:1;justify-content:center" onclick="tsEdit=null;tsRender()">Back</button><button class="sub-btn" style="flex:2;margin:0" onclick="tsSaveCount('${tsJs(pid)}')">Save count</button></div></div>`;
 }
 function tsStartCount(pid){ tsEdit=pid; tsRender(); setTimeout(()=>{ const e=document.getElementById('ts-actual'); if(e){ e.focus(); e.scrollIntoView({block:'center'}); } },50); }
 async function tsSaveCount(pid){
   const n=parseInt(document.getElementById('ts-actual').value);
   if(isNaN(n)||n<0){ toast('Enter the actual quantity'); return; }
   const p=parts.find(x=>String(x.id)===String(pid)); if(!p||!tsOpen) return;
+  if(!tsCanCount(tsCat(p))){ toast('Take '+tsCat(p)+' first'); return; }
   const me=tsMe(), F=window._fs;
   const rec={partId:String(pid),partName:p.name,partCode:p.code||'',cat:tsCat(p),unit:p.unit||'',systemQty:Number(p.qty)||0,actualQty:n,variance:n-(Number(p.qty)||0),note:(document.getElementById('ts-note').value||'').trim(),countedByUid:me.uid,countedBy:me.name||me.email||'',countedAt:Date.now()};
   try{ await F.setDoc(F.doc(F.db,'stocktakes',tsOpen.id,'counts',String(pid)),rec); }
@@ -6490,35 +6514,26 @@ async function tsSaveCount(pid){
   toast(rec.variance===0?'Match ✓':(rec.variance>0?'+':'')+rec.variance+' vs system');
 }
 
-// New team stocktake: pick a PIC for each category
+// Start: choose which categories are included (all by default). No PICs to assign: people pick their own.
 async function tsRenderNew(body){
   document.getElementById('ts-title').textContent='Team Stocktake';
-  if(!tsIsLead()){ body.innerHTML='<div class="empty" style="padding:24px 0">No team stocktake is running. An admin, manager or engineer starts one and assigns categories.</div>'+await tsHistoryHtml(); return; }
-  body.innerHTML='<div class="empty" style="padding:20px 0">Loading users...</div>';
-  let users=[]; try{ users=await tsLoadUsers(); }catch(e){ body.innerHTML='<div class="empty">Could not load users: '+tsE(e.code||e.message)+'</div>'; return; }
+  if(!tsCanStart()){ body.innerHTML='<div class="empty" style="padding:24px 0">No team stocktake is running yet.</div>'+await tsHistoryHtml(); return; }
   const cats={}; (typeof parts!=='undefined'?parts:[]).forEach(p=>{ const c=tsCat(p); cats[c]=(cats[c]||0)+1; });
-  const opts=sel=>`<option value="skip">Skip this category</option><option value="" ${sel===''?'selected':''}>Anyone</option>`+users.map(u=>`<option value="${tsE(u.uid)}" ${sel===u.uid?'selected':''}>${tsE(u.name||u.email)} (${tsE(u.role||'')})</option>`).join('');
-  const prev=(tsReassign._s&&tsReassign._s.assign)||{};
-  body.innerHTML=`<div style="font-size:13px;color:var(--text2);margin-bottom:10px">Choose who counts each category. Each PIC sees their own categories on their phone and all counts are saved to the cloud, so several people can count at the same time.</div>
-    <div class="ts-ctl"><select id="ts-all">${opts('-')}</select><button class="act" onclick="const v=document.getElementById('ts-all').value;document.querySelectorAll('#m-tstk select.ts-pic').forEach(s=>s.value=v)">Set all categories</button></div>
-    <div style="overflow-x:auto"><table><tr><th>Category</th><th>Parts</th><th>PIC</th></tr>
-    ${Object.keys(cats).sort().map(c=>`<tr><td><b>${tsE(c)}</b></td><td>${cats[c]}</td><td><select class="ts-pic" data-cat="${tsE(c)}">${opts(prev[c]?prev[c].uid:'')}</select></td></tr>`).join('')}</table></div>
-    <button class="sub-btn" style="margin-top:14px" onclick="tsCreate()">${tsReassign._s?'Save PICs':'Start team stocktake'}</button>
-    ${tsReassign._s?'<button class="act" style="width:100%;justify-content:center;margin-top:8px" onclick="tsReassign._s=null;tsRender()">Back</button>':await tsHistoryHtml()}`;
-  if(tsReassign._s){ document.querySelectorAll('#m-tstk select.ts-pic').forEach(s=>{ if(!prev[s.dataset.cat]) s.value='skip'; }); }
+  body.innerHTML=`<div style="font-size:13px;color:var(--text2);margin-bottom:10px">Start one stocktake for the team. Each person who signs in chooses the categories they will count; a category taken by someone is locked for others. Counts are saved to the cloud at once.</div>
+    <div class="ts-ctl"><button class="act" onclick="document.querySelectorAll('#m-tstk .ts-inc').forEach(c=>c.checked=true)">Select all</button><button class="act" onclick="document.querySelectorAll('#m-tstk .ts-inc').forEach(c=>c.checked=false)">Clear</button></div>
+    <div style="overflow-x:auto"><table><tr><th style="width:44px"></th><th>Category</th><th>Parts</th></tr>
+    ${Object.keys(cats).sort().map(c=>`<tr><td><input type="checkbox" class="ts-inc" data-cat="${tsE(c)}" checked style="width:20px;height:20px"></td><td><b>${tsE(c)}</b></td><td>${cats[c]}</td></tr>`).join('')}</table></div>
+    <button class="sub-btn" style="margin-top:14px" onclick="tsCreate()">Start team stocktake</button>${await tsHistoryHtml()}`;
 }
 async function tsCreate(){
-  const users=tsUsers||[], assign={};
-  document.querySelectorAll('#m-tstk select.ts-pic').forEach(s=>{ if(s.value==='skip') return; const u=users.find(x=>x.uid===s.value); assign[s.dataset.cat]={uid:u?u.uid:'',name:u?(u.name||u.email):'Anyone'}; });
-  if(!Object.keys(assign).length){ toast('Choose at least one category'); return; }
+  const cats=[...document.querySelectorAll('#m-tstk .ts-inc')].filter(c=>c.checked).map(c=>c.dataset.cat);
+  if(!cats.length){ toast('Choose at least one category'); return; }
   const F=window._fs, me=tsMe();
   try{
-    if(tsReassign._s){ const {id,...rest}=tsReassign._s; await F.setDoc(F.doc(F.db,'stocktakes',id),{...rest,assign,updatedBy:me.name||''}); tsReassign._s=null; toast('PICs updated ✓'); tsRender(); return; }
-    await F.addDoc(F.collection(F.db,'stocktakes'),{status:'open',date:new Date().toISOString().slice(0,10),createdAt:Date.now(),createdByUid:me.uid,createdByName:me.name||me.email||'',assign});
-    toast('Team stocktake started ✓ — PICs can open it on their phones');
+    await F.addDoc(F.collection(F.db,'stocktakes'),{status:'open',date:new Date().toISOString().slice(0,10),createdAt:Date.now(),createdByUid:me.uid,createdByName:me.name||me.email||'',cats});
+    toast('Team stocktake started ✓ — everyone can now pick their categories');
   }catch(e){ toast('Could not start: '+(e.code||e.message)); }
 }
-function tsReassign(){ if(!tsOpen) return; tsReassign._s=tsOpen; tsRender(); }
 async function tsCancel(){
   if(!tsOpen||!confirm('Cancel this team stocktake? Counts are kept in the record but stock is not changed.')) return;
   const F=window._fs; try{ await F.setDoc(F.doc(F.db,'stocktakes',tsOpen.id),{status:'cancelled',cancelledAt:Date.now(),cancelledBy:tsMe().name||''},{merge:true}); toast('Stocktake cancelled'); }catch(e){ toast('Could not cancel: '+(e.code||e.message)); }
@@ -6546,7 +6561,8 @@ async function tsFinalize(){
     }
     if(alerts.length&&typeof sendStockAlerts==='function') sendStockAlerts(alerts);
     const summary={totalParts:list.length,verified:counted.length,matched:counted.length-diff.length,variances:diff.length,unverified:list.length-counted.length};
-    await F.setDoc(F.doc(F.db,'stocktakes',s.id),{status:'finalized',finishedAt:Date.now(),finishedByName:me.name||'',summary},{merge:true});
+    const counters={}; Object.values(tsClaims).forEach(k=>{ (counters[k.name]=counters[k.name]||[]).push(k.cat); });
+    await F.setDoc(F.doc(F.db,'stocktakes',s.id),{status:'finalized',finishedAt:Date.now(),finishedByName:me.name||'',summary,counters},{merge:true});
     if(typeof exportStkReport==='function') exportStkReport(tsRecord(s,list,summary));
     toast(`Team stocktake finalized: ${diff.length} part(s) adjusted ✓`);
   }catch(e){ toast('Could not finalize: '+(e.code||e.message)); }
@@ -6559,36 +6575,34 @@ async function tsHistoryHtml(){
     const F=window._fs, s=await F.getDocs(F.query(F.collection(F.db,'stocktakes'),F.where('status','==','finalized')));
     const rows=s.docs.map(d=>({...d.data(),id:d.id})).sort((a,b)=>(b.finishedAt||0)-(a.finishedAt||0)).slice(0,8);
     if(!rows.length) return '';
-    return '<div class="ts-sec">Finished team stocktakes</div><div style="overflow-x:auto"><table><tr><th>Date</th><th>Counted</th><th>Variance</th><th>By</th><th></th></tr>'+rows.map(r=>`<tr><td>${tsE(r.date)}</td><td>${r.summary?r.summary.verified+'/'+r.summary.totalParts:'-'}</td><td>${r.summary?r.summary.variances:'-'}</td><td>${tsE(r.finishedByName||'')}</td><td><button class="act" style="padding:5px 10px" onclick="tsExportOld('${tsE(r.id)}')">Excel</button></td></tr>`).join('')+'</table></div>';
+    return '<div class="ts-sec">Finished team stocktakes</div><div style="overflow-x:auto"><table><tr><th>Date</th><th>Counted</th><th>Variance</th><th>By</th><th></th></tr>'+rows.map(r=>`<tr><td>${tsE(r.date)}</td><td>${r.summary?r.summary.verified+'/'+r.summary.totalParts:'-'}</td><td>${r.summary?r.summary.variances:'-'}</td><td>${tsE(r.finishedByName||'')}</td><td><button class="act" style="padding:5px 10px" onclick="tsExportOld('${tsJs(r.id)}')">Excel</button></td></tr>`).join('')+'</table></div>';
   }catch(e){ return ''; }
 }
 async function tsExportOld(id){
   const F=window._fs; const d=(await F.getDocs(F.query(F.collection(F.db,'stocktakes'),F.where('status','==','finalized')))).docs.find(x=>x.id===id); if(!d) return;
   const s={...d.data(),id}, c=await F.getDocs(F.collection(F.db,'stocktakes',id,'counts'));
   const saved=tsCounts; tsCounts={}; c.docs.forEach(x=>tsCounts[x.id]=x.data());
-  const list=tsPartsIn(s); exportStkReport(tsRecord(s,list,s.summary||{})); tsCounts=saved;
+  exportStkReport(tsRecord(s,tsPartsIn(s),s.summary||{})); tsCounts=saved;
 }
-// Banners: Stocktake tab (everyone with stocktake), and Inventory for a PIC without the Stocktake tab
+// Banners: on the Stocktake tab for everyone, and on Inventory for people without the Stocktake tab
 function tsBanner(){
   const s=tsOpen, mine=s?tsMyCats(s):[];
   [['stk-idle','ts-b1',true],['inv','ts-b2',false]].forEach(([host,id,always])=>{
     const h=document.getElementById(host); if(!h) return; let b=document.getElementById(id);
-    const want=s&&(always||(mine.length&&!(typeof can==='function'&&can('stocktake'))));
+    const want=s&&(always||!(typeof can==='function'&&can('stocktake')));
     if(!want){ if(b) b.remove(); return; }
     if(!b){ b=document.createElement('div'); b.id=id; b.className='ts-banner'; h.insertBefore(b,h.firstChild); }
-    b.innerHTML=`<span style="flex:1;min-width:0"><b>Team stocktake in progress (${tsE(s.date)})</b>${mine.length?' · Your categories: '+mine.map(tsE).join(', '):''}</span><button class="act" onclick="openTeamStk()" style="padding:8px 14px">Open</button>`;
+    b.innerHTML=`<span style="flex:1;min-width:0"><b>Team stocktake in progress (${tsE(s.date)})</b> · ${mine.length?'You are counting: '+mine.map(tsE).join(', '):'Choose a category to count'}</span><button class="act" onclick="openTeamStk()" style="padding:8px 14px">Open</button>`;
   });
 }
 (function(){
-  // Team stocktake button on the Stocktake screen
   const idle=document.getElementById('stk-idle');
   if(idle&&!document.getElementById('ts-start')){
     const b=document.createElement('button'); b.id='ts-start'; b.className='act'; b.style.cssText='width:100%;justify-content:center;padding:12px;margin-bottom:12px;font-weight:600';
-    b.textContent='👥 Team stocktake (assign categories to PICs)'; b.onclick=openTeamStk;
+    b.textContent='👥 Team stocktake (each person picks categories)'; b.onclick=openTeamStk;
     const solo=idle.querySelector('.sub-btn'); solo?solo.parentNode.insertBefore(b,solo.nextSibling):idle.appendChild(b);
   }
   document.getElementById('m-tstk').addEventListener('click',e=>{ if(e.target.id==='m-tstk') closeM('m-tstk'); });
-  // Start watching once signed in
   setInterval(()=>{ if(!tsUnsubS&&tsMe().uid&&window._fs&&typeof parts!=='undefined'&&parts.length) tsWatch(); if(tsOpen) tsBanner(); },2000);
 })();
 </script>

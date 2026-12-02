@@ -238,7 +238,7 @@ async function setStatus(id,status){
 // 1) mark it 'deleting' (rules then let the owner read + delete its data), 2) download a JSON
 // backup of everything, 3) delete every document and the users' company links, 4) the company.
 // Login accounts (Firebase Authentication) stay; remove them in the Firebase console if wanted.
-const TENANT_COLS=['parts','transactions','approvals','suppliers','auditLog','deletions','members'];
+const TENANT_COLS=['parts','transactions','approvals','suppliers','stocktakes','auditLog','deletions','members'];
 async function deleteTenant(id){
   const t=tenants.find(x=>x.id===id); if(!t) return;
   if(t.status==='active'){ toast('Suspend the company first'); return; }
@@ -254,6 +254,12 @@ async function deleteTenant(id){
       const snap=await F.getDocs(F.collection(db,'tenants',id,c));
       backup[c]=snap.docs.map(d=>({id:d.id,...d.data()}));
       snap.docs.forEach(d=>refs.push(d.ref));
+      // Team stocktakes keep their counts and claims one level down
+      if(c==='stocktakes') for(const d of snap.docs) for(const sub of ['counts','claims']){
+        const ss=await F.getDocs(F.collection(db,'tenants',id,'stocktakes',d.id,sub));
+        backup['stocktake_'+sub]=(backup['stocktake_'+sub]||[]).concat(ss.docs.map(x=>({stocktake:d.id,id:x.id,...x.data()})));
+        ss.docs.forEach(x=>refs.unshift(x.ref));
+      }
     }
     const blob=new Blob([JSON.stringify(backup,(k,v)=>v&&typeof v.toMillis==='function'?v.toMillis():v,1)],{type:'application/json'});
     const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='SpareTrack_backup_'+id+'_'+new Date().toISOString().slice(0,10)+'.json'; a.click();

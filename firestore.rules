@@ -156,6 +156,9 @@ service cloud.firestore {
       match /{col}/{docId} {
         allow read, delete: if tenantDeleting(tid);
       }
+      match /{col}/{docId}/{sub}/{subId} {
+        allow read, delete: if tenantDeleting(tid);
+      }
 
       match /members/{uid} {
         // Users can always read their own record, so the app can say "disabled" clearly.
@@ -216,18 +219,29 @@ service cloud.firestore {
         allow delete: if hasRole(tid, ['admin','manager','engineer','purchasing']);
       }
 
-      // Team stocktake: admin / manager / engineer start it and assign categories to PICs;
-      // any member records counts in their own name while it is open.
+      // Team stocktake: a lead or store role starts it; each member takes the categories
+      // they will count (claims/{category}, first come, locked for others) and records
+      // counts in their own name while it is open. Admin / manager / engineer finalize.
       match /stocktakes/{sid} {
+        function stkOpen() {
+          return get(/databases/$(db)/documents/tenants/$(tid)/stocktakes/$(sid)).data.status == 'open';
+        }
         allow read: if isMember(tid);
-        allow create: if hasRole(tid, ['admin','manager','engineer']) && request.resource.data.status == 'open';
+        allow create: if hasRole(tid, ['admin','manager','engineer','production','finance','purchasing'])
+          && request.resource.data.status == 'open';
         allow update: if hasRole(tid, ['admin','manager','engineer']);
+        match /claims/{cat} {
+          allow read: if isMember(tid);
+          // create only: a category someone has taken cannot be overwritten
+          allow create: if isMember(tid) && request.resource.data.uid == request.auth.uid && stkOpen();
+          allow delete: if isMember(tid) && (resource.data.uid == request.auth.uid || hasRole(tid, ['admin','manager','engineer']));
+        }
         match /counts/{pid} {
           allow read: if isMember(tid);
           allow create, update: if isMember(tid)
             && request.resource.data.countedByUid == request.auth.uid
             && request.resource.data.actualQty is int && request.resource.data.actualQty >= 0
-            && get(/databases/$(db)/documents/tenants/$(tid)/stocktakes/$(sid)).data.status == 'open';
+            && stkOpen();
         }
       }
 

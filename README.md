@@ -176,13 +176,13 @@ Needs the latest firestore.rules published. Test: `npm run e2e:delete-company`.
 
 ## Team Stocktake
 
-Stocktake → **Team stocktake (assign categories to PICs)**. Admin / manager / engineer picks a PIC for each category (or Anyone, or Skip) and starts it.
-- Each PIC opens it on their own phone (Stocktake tab, or a banner on Inventory for roles without the Stocktake tab, e.g. technicians) and sees their categories first. Other PICs' categories are locked for them; leads can count anything.
-- Every count is saved to the cloud at once (`stocktakes/{id}/counts/{partId}`), so several people count at the same time and nothing is lost if the app closes. Progress by PIC updates live.
-- Leads can change PICs, cancel, or **Finalize**: each counted part is adjusted by its counted difference applied to today's stock (IN / OUT after the count are kept), with a transaction "Stocktake adjustment (… counted by …)" and an Excel report. Finished team stocktakes are listed with their report.
-- The single-person stocktake still works and now keeps its progress on the device until finalized.
+Stocktake → **Team stocktake (each person picks categories)**. Admin / manager / engineer / production / finance / purchasing starts it and ticks the categories to include.
+- Everyone who signs in (technicians too, via a banner on Inventory) opens it and taps **Take** on the categories they will count. A taken category is locked for others (first come); **Release** gives it back, and a lead can **Free up** anyone's category. Counts already saved are kept.
+- Each count is saved to the cloud at once (`stocktakes/{id}/counts/{partId}`, claims in `stocktakes/{id}/claims/{category}`), so several people count at the same time and nothing is lost if the app closes. The category table shows who is counting what and progress, live.
+- Admin / manager / engineer **Finalize**: each counted part is adjusted by its counted difference on today's stock (IN / OUT after the count are kept), with a transaction "Stocktake adjustment (… counted by …)" and an Excel report. Finished team stocktakes are listed with their report.
+- The single-person stocktake still works and keeps its progress on the device until finalized.
 
-Rules: `tenants/{tid}/stocktakes` (read members; create/update admin/manager/engineer) and `/counts` (members, own name, only while open). **Re-publish firestore.rules.** Test: `npm run e2e:team-stocktake`.
+Rules: `stocktakes` (read members; create by store roles; update by leads), `claims` (create in own name only, first come; delete by self or a lead), `counts` (own name, only while open). **Re-publish firestore.rules.** Test: `npm run e2e:team-stocktake`.
 
 ## Suppliers
 

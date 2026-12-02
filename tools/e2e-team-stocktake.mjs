@@ -16,7 +16,6 @@ const db = admin.firestore();
 const pdocs = (await db.collection('tenants/mnsb/parts').get()).docs;
 const P = code => pdocs.find(d => d.data().code === code);
 const qty = async code => (await P(code).ref.get()).data().qty;
-const techUid = (await db.collection('tenants/mnsb/members').where('role', '==', 'technician').get()).docs[0].id;
 
 const LOCAL = [[/xlsx\/0\.18\.5\/xlsx\.full\.min\.js$/, 'node_modules/xlsx/dist/xlsx.full.min.js']];
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
@@ -46,32 +45,40 @@ try {
   await mgr.evaluate(() => tab('stk', document.querySelector('.nav-btn[onclick*="stk"]')));
   check('Stocktake screen has a Team stocktake button', await mgr.evaluate(() => !!document.getElementById('ts-start')));
   await mgr.evaluate(() => openTeamStk());
-  await mgr.waitForSelector('#m-tstk select.ts-pic');
-  // ALL M/C → technician, W/JET → manager, PNEUMATIC → anyone
-  await mgr.evaluate(([t]) => { const me = currentUser.uid; document.querySelectorAll('#m-tstk select.ts-pic').forEach(s => { s.value = s.dataset.cat === 'ALL M/C' ? t : s.dataset.cat === 'W/JET' ? me : ''; }); }, [techUid]);
-  await mgr.screenshot({ path: 'screenshots/97-team-stocktake-assign.png' });
+  await mgr.waitForSelector('#m-tstk .ts-inc');
+  check('Start screen: categories to include, no PIC to assign', await mgr.evaluate(() => document.querySelectorAll('#m-tstk .ts-inc').length === 3 && !document.querySelector('#m-tstk select.ts-pic')));
+  await mgr.screenshot({ path: 'screenshots/97-team-stocktake-start.png' });
   await mgr.evaluate(() => tsCreate());
   await mgr.waitForFunction(() => !!tsOpen, null, { timeout: 10000 });
-  check('Team stocktake started with 3 categories', (await db.collection('tenants/mnsb/stocktakes').where('status', '==', 'open').get()).docs[0].data().assign['ALL M/C'].uid === techUid);
+  check('Team stocktake started with all 3 categories', (await db.collection('tenants/mnsb/stocktakes').where('status', '==', 'open').get()).docs[0].data().cats.length === 3);
 
+  // The technician signs in and picks ALL M/C himself
   const tech = await phone('tech@mnsb.test');
   await tech.waitForSelector('#ts-b2', { timeout: 10000 });
-  check('Technician (no Stocktake tab) sees a banner with their categories', /Your categories: ALL M\/C/.test(await tech.textContent('#ts-b2')));
+  check('Technician sees a banner asking to choose a category', /Choose a category to count/.test(await tech.textContent('#ts-b2')));
   await tech.evaluate(() => openTeamStk()); await tech.waitForTimeout(500);
+  check('Before taking a category the PIC is asked to take one', /Tap Take on a category/.test(await tech.textContent('#ts-body')));
+  await tech.evaluate(() => tsClaim('ALL M/C')); await tech.waitForTimeout(600);
   const shown = await tech.evaluate(() => [...document.querySelectorAll('#m-tstk .ts-row .ts-sub')].map(e => e.textContent));
-  check('PIC sees only their categories (+ "Anyone") by default', shown.length === 3 && shown.every(t => /ALL M\/C|PNEUMATIC/.test(t)), String(shown.length));
+  check('After Take: "My categories" lists only ALL M/C', shown.length === 2 && shown.every(t => /ALL M\/C/.test(t)), String(shown.length));
   await count(tech, 'MAINTE00311', 10);   // fuse: system 12 → counted 10
   await count(tech, 'MAINTE00020', 3);    // 100ET: match
-  check('Technician cannot count another PIC\'s category', await tech.evaluate(() => { tsView.cat = 'all'; tsView.filter = 'all'; tsRender(); return [...document.querySelectorAll('#m-tstk .ts-row')].filter(r => /W\/JET/.test(r.textContent)).every(r => r.classList.contains('locked')); }));
   await tech.screenshot({ path: 'screenshots/98-team-stocktake-pic.png' });
 
-  // Manager counts W/JET at the same time and sees the technician's counts live
-  await mgr.evaluate(() => { tsView.cat = 'all'; tsView.filter = 'all'; tsRender(); });
+  // The manager picks W/JET; ALL M/C is shown as taken by the technician and cannot be taken again
+  await mgr.waitForFunction(() => /Hafiz/.test(document.getElementById('ts-body').textContent), null, { timeout: 10000 });
+  await mgr.evaluate(() => tsClaim('ALL M/C')); await mgr.waitForTimeout(500);
+  check('A category someone took cannot be taken again', (await db.collection('tenants/mnsb/stocktakes').get()).docs[0].ref.collection('claims').get().then(s => s.docs.length === 1 && s.docs[0].data().name.startsWith('Hafiz')));
+  await mgr.evaluate(() => tsClaim('W/JET')); await mgr.waitForTimeout(500);
   await count(mgr, 'MAINTW00015', 1); await count(mgr, 'MAINTW00056', 0);
+  check('Technician cannot count W/JET (taken by the manager)', await tech.evaluate(() => { tsView.cat = 'all'; tsView.filter = 'all'; tsRender(); return [...document.querySelectorAll('#m-tstk .ts-row')].filter(r => /W\/JET/.test(r.textContent)).every(r => r.classList.contains('locked')); }));
   await mgr.waitForFunction(() => /4\/5/.test(document.getElementById('ts-body').textContent), null, { timeout: 10000 });
   const t = (await mgr.textContent('#ts-body')).replace(/\s+/g, ' ');
-  check('Manager sees live progress by PIC (tech 2/2, manager 2/2, anyone 0/1)', /Hafiz[^0-9]*ALL M\/C2\/2/.test(t) && /PNEUMATIC0\/1/.test(t), t.slice(t.indexOf('Progress by PIC'), t.indexOf('Progress by PIC') + 160));
+  check('Live table: ALL M/C 2/2 Hafiz, W/JET 2/2 You, PNEUMATIC available', /ALL M\/C2\/2 ✓Hafiz/.test(t) && /W\/JET2\/2 ✓You/.test(t) && /PNEUMATIC0\/1Available/.test(t), t.slice(0, 260));
   await mgr.screenshot({ path: 'screenshots/99-team-stocktake-progress.png' });
+  // Release frees the category
+  await tech.evaluate(() => tsRelease('ALL M/C')); await tech.waitForTimeout(600);
+  check('Release frees the category (counts are kept)', await tech.evaluate(() => !tsClaimOf('ALL M/C') && !!tsCounts[parts.find(x => x.code === 'MAINTE00311').id]));
 
   const dl = mgr.waitForEvent('download', { timeout: 15000 }).catch(() => null);
   await mgr.evaluate(() => tsFinalize());
@@ -83,7 +90,7 @@ try {
   const st = (await db.collection('tenants/mnsb/stocktakes').get()).docs[0].data();
   check('Stocktake closed with summary', st.status === 'finalized' && st.summary.verified === 4 && st.summary.variances === 1 && st.summary.unverified === 1);
   await tech.waitForFunction(() => !document.getElementById('ts-b2'), null, { timeout: 10000 });
-  check('Banner disappears for the PIC after finalize', true);
+  check('Banner disappears after finalize', true);
 } catch (e) { console.error('E2E error:', e); results.push(false); }
 await browser.close();
 try { process.kill(-server.pid); } catch (e) {}

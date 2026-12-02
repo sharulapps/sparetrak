@@ -20,6 +20,8 @@ const count = async path => (await db.collection(path).get()).size;
 // Some extra data in Contoh so every collection has something
 await db.doc('tenants/contoh/suppliers/s1').set({ name: 'GATES MALAYSIA' });
 await db.doc('tenants/contoh/auditLog/a1').set({ action: 'Part added', at: Date.now() });
+await db.doc('tenants/contoh/stocktakes/st1').set({ status: 'open', cats: ['CNC'] });
+await db.doc('tenants/contoh/stocktakes/st1/counts/x').set({ actualQty: 1 });
 await db.doc('tenants/contoh/transactions/t1').set({ partId: 'x', type: 'out', qty: 1, date: '2026-11-01', createdAt: Date.now() });
 const contohUsers = (await db.collection('tenants/contoh/members').get()).docs.map(d => d.id);
 const mnsbBefore = await count('tenants/mnsb/parts');
@@ -56,7 +58,7 @@ try {
   check('Backup JSON downloaded with parts, transactions, suppliers, audit, members', /SpareTrack_backup_contoh_/.test(f.suggestedFilename()) && bk.parts.length === 3 && bk.transactions.length === 1 && bk.suppliers.length === 1 && bk.auditLog.length === 1 && bk.members.length === contohUsers.length && bk.tenant.name === 'Contoh Precision Sdn Bhd');
   await p.waitForFunction(() => !document.getElementById('rows').textContent.includes('Contoh'), null, { timeout: 20000 });
   check('Company gone from the list', true);
-  check('All its data deleted', !(await db.doc('tenants/contoh').get()).exists && await count('tenants/contoh/parts') === 0 && await count('tenants/contoh/transactions') === 0 && await count('tenants/contoh/members') === 0 && await count('tenants/contoh/suppliers') === 0);
+  check('All its data deleted', !(await db.doc('tenants/contoh').get()).exists && await count('tenants/contoh/parts') === 0 && await count('tenants/contoh/transactions') === 0 && await count('tenants/contoh/members') === 0 && await count('tenants/contoh/suppliers') === 0 && await count('tenants/contoh/stocktakes') === 0 && await count('tenants/contoh/stocktakes/st1/counts') === 0);
   const links = await Promise.all(contohUsers.map(u => db.doc('userTenants/' + u).get()));
   check("Its users' company links removed", links.every(x => !x.exists));
   check('Other companies untouched', (await db.doc('tenants/mnsb').get()).exists && await count('tenants/mnsb/parts') === mnsbBefore);
