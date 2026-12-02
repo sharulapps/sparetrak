@@ -174,6 +174,16 @@ Platform Console: **Suspend** the company first, then **Delete** appears. Type t
 If it stops midway the row shows **Continue delete**. Login accounts stay in Firebase Authentication; delete them in the Firebase console if needed (the app says "not linked to any company").
 Needs the latest firestore.rules published. Test: `npm run e2e:delete-company`.
 
+## Team Stocktake
+
+Stocktake → **Team stocktake (assign categories to PICs)**. Admin / manager / engineer picks a PIC for each category (or Anyone, or Skip) and starts it.
+- Each PIC opens it on their own phone (Stocktake tab, or a banner on Inventory for roles without the Stocktake tab, e.g. technicians) and sees their categories first. Other PICs' categories are locked for them; leads can count anything.
+- Every count is saved to the cloud at once (`stocktakes/{id}/counts/{partId}`), so several people count at the same time and nothing is lost if the app closes. Progress by PIC updates live.
+- Leads can change PICs, cancel, or **Finalize**: each counted part is adjusted by its counted difference applied to today's stock (IN / OUT after the count are kept), with a transaction "Stocktake adjustment (… counted by …)" and an Excel report. Finished team stocktakes are listed with their report.
+- The single-person stocktake still works and now keeps its progress on the device until finalized.
+
+Rules: `tenants/{tid}/stocktakes` (read members; create/update admin/manager/engineer) and `/counts` (members, own name, only while open). **Re-publish firestore.rules.** Test: `npm run e2e:team-stocktake`.
+
 ## Suppliers
 
 Menu → **Suppliers**. One record per supplier: contact person, phone, email, lead time, payment terms, address, notes.

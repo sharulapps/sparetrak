@@ -22,7 +22,8 @@
     "demo-data": "node tools/make-demo-data.mjs",
     "e2e:delete-company": "firebase emulators:exec --only firestore,auth --project demo-sparetrack \"node tools/e2e-delete-company.mjs\"",
     "e2e:terminated": "firebase emulators:exec --only firestore,auth --project demo-sparetrack \"node tools/e2e-terminated.mjs\"",
-    "e2e:stocktake": "firebase emulators:exec --only firestore,auth --project demo-sparetrack \"node tools/e2e-stocktake.mjs\""
+    "e2e:stocktake": "firebase emulators:exec --only firestore,auth --project demo-sparetrack \"node tools/e2e-stocktake.mjs\"",
+    "e2e:team-stocktake": "firebase emulators:exec --only firestore,auth --project demo-sparetrack \"node tools/e2e-team-stocktake.mjs\""
   },
   "keywords": [],
   "author": "",

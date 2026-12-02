@@ -346,3 +346,19 @@ test('owner can read / delete company data only while the company is marked dele
   await assertSucceeds(deleteDoc(doc(o, 'userTenants/acme-tech')));
   await assertSucceeds(deleteDoc(doc(o, 'tenants/acme')));
 });
+
+// ── Team stocktake ──────────────────────────────
+test('team stocktake: leads start it, members count in their own name while open', async () => {
+  const C = (uid, n = 5) => ({ partId: 'p1', actualQty: n, systemQty: 5, variance: n - 5, countedByUid: uid, countedBy: uid, countedAt: 1 });
+  await assertFails(setDoc(doc(as('mnsb-tech'), 'tenants/mnsb/stocktakes/s1'), { status: 'open', assign: {} }));
+  await assertSucceeds(setDoc(doc(as('mnsb-mgr'), 'tenants/mnsb/stocktakes/s1'), { status: 'open', assign: { E: { uid: 'mnsb-tech', name: 'tech' } } }));
+  await assertSucceeds(getDoc(doc(as('mnsb-tech'), 'tenants/mnsb/stocktakes/s1')));
+  await assertSucceeds(setDoc(doc(as('mnsb-tech'), 'tenants/mnsb/stocktakes/s1/counts/p1'), C('mnsb-tech', 4)));
+  await assertFails(setDoc(doc(as('mnsb-tech'), 'tenants/mnsb/stocktakes/s1/counts/p2'), C('mnsb-mgr', 4)));
+  await assertFails(setDoc(doc(as('mnsb-tech'), 'tenants/mnsb/stocktakes/s1/counts/p3'), C('mnsb-tech', -1)));
+  await assertFails(getDoc(doc(as('acme-admin'), 'tenants/mnsb/stocktakes/s1/counts/p1')));
+  await assertFails(setDoc(doc(as('acme-admin'), 'tenants/mnsb/stocktakes/s1/counts/p9'), C('acme-admin')));
+  await assertFails(updateDoc(doc(as('mnsb-tech'), 'tenants/mnsb/stocktakes/s1'), { status: 'finalized' }));
+  await assertSucceeds(updateDoc(doc(as('mnsb-mgr'), 'tenants/mnsb/stocktakes/s1'), { status: 'finalized' }));
+  await assertFails(setDoc(doc(as('mnsb-tech'), 'tenants/mnsb/stocktakes/s1/counts/p1'), C('mnsb-tech', 3)));
+});

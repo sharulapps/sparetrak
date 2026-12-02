@@ -6357,3 +6357,238 @@ async function importTxnHistory(file){
   },1500);
 })();
 </script>
+
+<!-- ═══ TEAM STOCKTAKE: several PICs count at the same time, each on their own categories (shared in the cloud) ═══ -->
+<style>
+#m-tstk{z-index:1050}
+#m-tstk .sheet{max-width:900px;max-height:94vh}
+#m-tstk .ts-row{display:flex;gap:10px;align-items:center;padding:10px 12px;border:1px solid var(--border);border-radius:12px;margin-bottom:8px;background:var(--bg)}
+#m-tstk .ts-row.done{background:var(--green-bg)} #m-tstk .ts-row.diff{background:var(--amber-bg)}
+#m-tstk .ts-row.tap{cursor:pointer}
+#m-tstk .ts-row.locked{opacity:.55}
+#m-tstk .ts-name{font-weight:600;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#m-tstk .ts-sub{font-size:12px;color:var(--text2);margin-top:2px}
+#m-tstk .ts-val{text-align:center;flex-shrink:0;min-width:64px}
+#m-tstk .ts-val b{font-size:19px;display:block}
+#m-tstk .ts-ctl{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+#m-tstk .ts-ctl input,#m-tstk .ts-ctl select,#m-tstk select.ts-pic{min-width:0;box-sizing:border-box;padding:9px 10px;border:1px solid var(--border);border-radius:10px;background:var(--bg);color:var(--text);font:inherit;font-size:13px}
+#m-tstk .ts-ctl input{flex:1 1 180px}
+#m-tstk .ts-bar{height:8px;border-radius:4px;background:var(--bg2);overflow:hidden;margin:8px 0 4px}
+#m-tstk .ts-bar i{display:block;height:100%;background:var(--blue,#2563EB)}
+#m-tstk .ts-sec{font-size:11px;font-weight:800;letter-spacing:.6px;text-transform:uppercase;color:var(--text3);margin:16px 0 8px}
+#m-tstk table{width:100%;border-collapse:collapse;font-size:13px}
+#m-tstk th{text-align:left;padding:7px 8px;background:var(--bg2);color:var(--text2);font-weight:700}
+#m-tstk td{padding:7px 8px;border-bottom:1px solid var(--border)}
+#m-tstk .ts-count{border:2px solid var(--blue,#2563EB);border-radius:14px;padding:14px;margin:10px 0;background:var(--bg)}
+#m-tstk .ts-count input{width:100%;box-sizing:border-box;padding:12px;font-size:22px;font-weight:700;text-align:center;border:1px solid var(--border);border-radius:10px;background:var(--bg);color:var(--text)}
+.ts-banner{background:#EAF1FE;border:1px solid #2563EB;border-radius:12px;padding:12px 14px;margin:0 0 12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13px;color:#0B1F3A}
+</style>
+<div class="overlay" id="m-tstk">
+<div class="sheet" style="padding-bottom:24px">
+  <div class="sheet-title">
+    <span id="ts-title">Team Stocktake</span>
+    <button class="close" aria-label="Close" onclick="closeM('m-tstk')"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+  </div>
+  <div id="ts-body"></div>
+</div>
+</div>
+<script>
+let tsOpen=null, tsCounts={}, tsUnsubS=null, tsUnsubC=null, tsUsers=null, tsView={cat:'mine',filter:'pending',q:''}, tsEdit=null;
+const TS_LEAD=['admin','manager','engineer'];
+function tsIsLead(){ return !!(typeof currentUser!=='undefined'&&currentUser&&TS_LEAD.includes(currentUser.role)); }
+function tsMe(){ return (typeof currentUser!=='undefined'&&currentUser)||{}; }
+function tsCat(p){ return String(p.cat||'').trim()||'(No category)'; }
+function tsE(v){ return typeof supEsc==='function'?supEsc(v):String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function tsPartsIn(s){ const cats=new Set(Object.keys(s.assign||{})); return (typeof parts!=='undefined'?parts:[]).filter(p=>cats.has(tsCat(p))); }
+function tsMyCats(s){ const me=tsMe().uid; return Object.entries(s.assign||{}).filter(([c,a])=>a&&a.uid===me).map(([c])=>c); }
+function tsCanCount(s,cat){ if(tsIsLead()) return true; const a=(s.assign||{})[cat]; return !!a&&(!a.uid||a.uid===tsMe().uid); }
+
+// Live: the open team stocktake (if any) and its counts
+function tsWatch(){
+  if(tsUnsubS||typeof window._fs==='undefined'||!window._fs||!tsMe().uid) return;
+  const F=window._fs;
+  try{
+    tsUnsubS=F.onSnapshot(F.query(F.collection(F.db,'stocktakes'),F.where('status','==','open')),s=>{
+      const d=s.docs.map(x=>({...x.data(),id:x.id})).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0))[0]||null;
+      if((d&&d.id)!==(tsOpen&&tsOpen.id)){ if(tsUnsubC){tsUnsubC();tsUnsubC=null;} tsCounts={}; if(d) tsUnsubC=F.onSnapshot(F.collection(F.db,'stocktakes',d.id,'counts'),c=>{ tsCounts={}; c.docs.forEach(x=>tsCounts[x.id]=x.data()); tsRender(); },()=>{}); }
+      tsOpen=d; tsBanner(); tsRender();
+    },()=>{ tsUnsubS=null; });
+  }catch(e){ tsUnsubS=null; }
+}
+async function tsLoadUsers(){
+  if(tsUsers) return tsUsers;
+  const F=window._fs, s=await F.getDocs(F.collection(F.db,'users'));
+  tsUsers=s.docs.map(d=>({uid:d.id,...d.data()})).filter(u=>u.status!=='disabled').sort((a,b)=>String(a.name||a.email).localeCompare(String(b.name||b.email)));
+  return tsUsers;
+}
+function openTeamStk(){ tsWatch(); document.getElementById('m-tstk').classList.add('open'); tsEdit=null; tsView.cat=tsIsLead()?'all':'mine'; tsRender(); }
+
+function tsRender(){
+  const m=document.getElementById('m-tstk'); if(!m||!m.classList.contains('open')) return;
+  const body=document.getElementById('ts-body');
+  if(!tsOpen||tsReassign._s) return tsRenderNew(body);
+  const s=tsOpen, list=tsPartsIn(s), me=tsMe();
+  document.getElementById('ts-title').textContent='Team Stocktake · '+s.date;
+  const counted=list.filter(p=>tsCounts[p.id]).length, pct=list.length?Math.round(counted/list.length*100):0;
+  const varN=list.filter(p=>tsCounts[p.id]&&tsCounts[p.id].variance!==0).length;
+  const mine=tsMyCats(s);
+  // which parts to show
+  let show=list;
+  if(tsView.cat==='mine') show=show.filter(p=>mine.includes(tsCat(p))||(!s.assign[tsCat(p)].uid));
+  else if(tsView.cat!=='all') show=show.filter(p=>tsCat(p)===tsView.cat);
+  if(tsView.filter==='pending') show=show.filter(p=>!tsCounts[p.id]);
+  if(tsView.filter==='diff') show=show.filter(p=>tsCounts[p.id]&&tsCounts[p.id].variance!==0);
+  if(tsView.q) show=typeof searchParts==='function'?searchParts(show,tsView.q):show.filter(p=>(p.name+' '+p.code).toLowerCase().includes(tsView.q.toLowerCase()));
+  // progress per PIC
+  const byPic={};
+  Object.entries(s.assign).forEach(([cat,a])=>{ const k=a.uid||''; const ps=list.filter(p=>tsCat(p)===cat); byPic[k]=byPic[k]||{name:a.uid?a.name:'Anyone',cats:[],total:0,done:0,diff:0}; const b=byPic[k]; b.cats.push(cat); b.total+=ps.length; ps.forEach(p=>{ const c=tsCounts[p.id]; if(c){ b.done++; if(c.variance!==0) b.diff++; } }); });
+  const catOpts=Object.keys(s.assign).sort();
+  body.innerHTML=`
+    <div style="font-size:13px;color:var(--text2)">Started by <b>${tsE(s.createdByName||'')}</b>. Everyone counts on their own phone; counts are saved at once.</div>
+    <div class="ts-bar"><i style="width:${pct}%"></i></div>
+    <div style="font-size:13px"><b>${counted}/${list.length}</b> counted (${pct}%) · ${varN} with variance</div>
+    ${mine.length?`<div class="ts-banner" style="margin-top:10px">Your categories: <b>${mine.map(tsE).join(', ')}</b></div>`:''}
+    ${tsEdit?tsCountForm(tsEdit):''}
+    <div class="ts-ctl">
+      <input id="ts-q" placeholder="Search part or code" value="${tsE(tsView.q)}" oninput="tsView.q=this.value;tsRender();const e=document.getElementById('ts-q');e.focus();e.setSelectionRange(e.value.length,e.value.length)">
+      <select onchange="tsView.cat=this.value;tsRender()"><option value="mine" ${tsView.cat==='mine'?'selected':''}>My categories</option><option value="all" ${tsView.cat==='all'?'selected':''}>All categories</option>${catOpts.map(c=>`<option value="${tsE(c)}" ${tsView.cat===c?'selected':''}>${tsE(c)}</option>`).join('')}</select>
+      <select onchange="tsView.filter=this.value;tsRender()"><option value="pending" ${tsView.filter==='pending'?'selected':''}>Not counted</option><option value="all" ${tsView.filter==='all'?'selected':''}>All parts</option><option value="diff" ${tsView.filter==='diff'?'selected':''}>With variance</option></select>
+    </div>
+    ${show.length?show.slice(0,300).map(p=>{ const c=tsCounts[p.id], cat=tsCat(p), ok=tsCanCount(s,cat), v=c?c.variance:null;
+      return `<div class="ts-row ${c?(v===0?'done':'diff'):''} ${ok?'tap':'locked'}" ${ok?`onclick="tsStartCount('${tsE(p.id)}')"`:''}>
+        <div style="flex:1;min-width:0"><div class="ts-name">${tsE(p.name)}</div>
+        <div class="ts-sub">${tsE(p.code||'-')} · ${tsE(cat)} · ${tsE(p.loc||'-')}${c?` · counted by ${tsE(c.countedBy||'')}`:(ok?'':' · '+tsE((s.assign[cat]||{}).name||''))}</div></div>
+        <div class="ts-val"><b style="color:${v===null?'var(--text3)':v===0?'var(--green-text)':v>0?'var(--blue)':'var(--red-text)'}">${c?c.actualQty:'–'}</b><span style="font-size:11px;color:var(--text3)">${c?(v===0?'match':(v>0?'+':'')+v):'system '+tsE(p.qty)}</span></div></div>`; }).join('')
+      :'<div class="empty" style="padding:16px 0">'+(tsView.filter==='pending'?'All parts here are counted ✓':'No parts')+'</div>'}
+    <div class="ts-sec">Progress by PIC</div>
+    <div style="overflow-x:auto"><table><tr><th>PIC</th><th>Categories</th><th>Counted</th><th>Variance</th></tr>
+    ${Object.values(byPic).map(b=>`<tr><td><b>${tsE(b.name)}</b></td><td>${b.cats.map(tsE).join(', ')}</td><td>${b.done}/${b.total}${b.total&&b.done===b.total?' ✓':''}</td><td>${b.diff}</td></tr>`).join('')}</table></div>
+    ${tsIsLead()?`<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px">
+      <button class="sub-btn" style="flex:2;margin:0" onclick="tsFinalize()">Finalize & adjust stock (${counted}/${list.length} counted)</button>
+      <button class="act" style="flex:1;justify-content:center" onclick="tsReassign()">Change PICs</button>
+      <button class="act" style="flex:1;justify-content:center;color:var(--red-text)" onclick="tsCancel()">Cancel stocktake</button></div>`:''}`;
+}
+function tsCountForm(pid){
+  const p=(typeof parts!=='undefined'?parts:[]).find(x=>String(x.id)===String(pid)); if(!p) return '';
+  const c=tsCounts[pid];
+  return `<div class="ts-count"><div class="ts-name" style="white-space:normal">${tsE(p.name)}</div>
+    <div class="ts-sub">${tsE(p.code||'-')} · ${tsE(p.loc||'-')} · system <b>${tsE(p.qty)}</b> ${tsE(p.unit||'')}</div>
+    <div style="display:flex;gap:10px;margin-top:10px"><div style="flex:1"><label style="font-size:12px;color:var(--text2)">Actual qty counted</label><input id="ts-actual" type="number" min="0" inputmode="numeric" value="${c?c.actualQty:''}"></div></div>
+    <input id="ts-note" placeholder="Note (optional)" value="${tsE(c?c.note||'':'')}" style="margin-top:8px;font-size:14px;font-weight:400;text-align:left">
+    <div style="display:flex;gap:8px;margin-top:10px"><button class="act" style="flex:1;justify-content:center" onclick="tsEdit=null;tsRender()">Back</button><button class="sub-btn" style="flex:2;margin:0" onclick="tsSaveCount('${tsE(pid)}')">Save count</button></div></div>`;
+}
+function tsStartCount(pid){ tsEdit=pid; tsRender(); setTimeout(()=>{ const e=document.getElementById('ts-actual'); if(e){ e.focus(); e.scrollIntoView({block:'center'}); } },50); }
+async function tsSaveCount(pid){
+  const n=parseInt(document.getElementById('ts-actual').value);
+  if(isNaN(n)||n<0){ toast('Enter the actual quantity'); return; }
+  const p=parts.find(x=>String(x.id)===String(pid)); if(!p||!tsOpen) return;
+  const me=tsMe(), F=window._fs;
+  const rec={partId:String(pid),partName:p.name,partCode:p.code||'',cat:tsCat(p),unit:p.unit||'',systemQty:Number(p.qty)||0,actualQty:n,variance:n-(Number(p.qty)||0),note:(document.getElementById('ts-note').value||'').trim(),countedByUid:me.uid,countedBy:me.name||me.email||'',countedAt:Date.now()};
+  try{ await F.setDoc(F.doc(F.db,'stocktakes',tsOpen.id,'counts',String(pid)),rec); }
+  catch(e){ toast('Could not save count: '+(e.code||e.message)); return; }
+  tsCounts[pid]=rec; tsEdit=null; tsRender();
+  toast(rec.variance===0?'Match ✓':(rec.variance>0?'+':'')+rec.variance+' vs system');
+}
+
+// New team stocktake: pick a PIC for each category
+async function tsRenderNew(body){
+  document.getElementById('ts-title').textContent='Team Stocktake';
+  if(!tsIsLead()){ body.innerHTML='<div class="empty" style="padding:24px 0">No team stocktake is running. An admin, manager or engineer starts one and assigns categories.</div>'+await tsHistoryHtml(); return; }
+  body.innerHTML='<div class="empty" style="padding:20px 0">Loading users...</div>';
+  let users=[]; try{ users=await tsLoadUsers(); }catch(e){ body.innerHTML='<div class="empty">Could not load users: '+tsE(e.code||e.message)+'</div>'; return; }
+  const cats={}; (typeof parts!=='undefined'?parts:[]).forEach(p=>{ const c=tsCat(p); cats[c]=(cats[c]||0)+1; });
+  const opts=sel=>`<option value="skip">Skip this category</option><option value="" ${sel===''?'selected':''}>Anyone</option>`+users.map(u=>`<option value="${tsE(u.uid)}" ${sel===u.uid?'selected':''}>${tsE(u.name||u.email)} (${tsE(u.role||'')})</option>`).join('');
+  const prev=(tsReassign._s&&tsReassign._s.assign)||{};
+  body.innerHTML=`<div style="font-size:13px;color:var(--text2);margin-bottom:10px">Choose who counts each category. Each PIC sees their own categories on their phone and all counts are saved to the cloud, so several people can count at the same time.</div>
+    <div class="ts-ctl"><select id="ts-all">${opts('-')}</select><button class="act" onclick="const v=document.getElementById('ts-all').value;document.querySelectorAll('#m-tstk select.ts-pic').forEach(s=>s.value=v)">Set all categories</button></div>
+    <div style="overflow-x:auto"><table><tr><th>Category</th><th>Parts</th><th>PIC</th></tr>
+    ${Object.keys(cats).sort().map(c=>`<tr><td><b>${tsE(c)}</b></td><td>${cats[c]}</td><td><select class="ts-pic" data-cat="${tsE(c)}">${opts(prev[c]?prev[c].uid:'')}</select></td></tr>`).join('')}</table></div>
+    <button class="sub-btn" style="margin-top:14px" onclick="tsCreate()">${tsReassign._s?'Save PICs':'Start team stocktake'}</button>
+    ${tsReassign._s?'<button class="act" style="width:100%;justify-content:center;margin-top:8px" onclick="tsReassign._s=null;tsRender()">Back</button>':await tsHistoryHtml()}`;
+  if(tsReassign._s){ document.querySelectorAll('#m-tstk select.ts-pic').forEach(s=>{ if(!prev[s.dataset.cat]) s.value='skip'; }); }
+}
+async function tsCreate(){
+  const users=tsUsers||[], assign={};
+  document.querySelectorAll('#m-tstk select.ts-pic').forEach(s=>{ if(s.value==='skip') return; const u=users.find(x=>x.uid===s.value); assign[s.dataset.cat]={uid:u?u.uid:'',name:u?(u.name||u.email):'Anyone'}; });
+  if(!Object.keys(assign).length){ toast('Choose at least one category'); return; }
+  const F=window._fs, me=tsMe();
+  try{
+    if(tsReassign._s){ const {id,...rest}=tsReassign._s; await F.setDoc(F.doc(F.db,'stocktakes',id),{...rest,assign,updatedBy:me.name||''}); tsReassign._s=null; toast('PICs updated ✓'); tsRender(); return; }
+    await F.addDoc(F.collection(F.db,'stocktakes'),{status:'open',date:new Date().toISOString().slice(0,10),createdAt:Date.now(),createdByUid:me.uid,createdByName:me.name||me.email||'',assign});
+    toast('Team stocktake started ✓ — PICs can open it on their phones');
+  }catch(e){ toast('Could not start: '+(e.code||e.message)); }
+}
+function tsReassign(){ if(!tsOpen) return; tsReassign._s=tsOpen; tsRender(); }
+async function tsCancel(){
+  if(!tsOpen||!confirm('Cancel this team stocktake? Counts are kept in the record but stock is not changed.')) return;
+  const F=window._fs; try{ await F.setDoc(F.doc(F.db,'stocktakes',tsOpen.id),{status:'cancelled',cancelledAt:Date.now(),cancelledBy:tsMe().name||''},{merge:true}); toast('Stocktake cancelled'); }catch(e){ toast('Could not cancel: '+(e.code||e.message)); }
+}
+async function tsFinalize(){
+  const s=tsOpen; if(!s) return;
+  const list=tsPartsIn(s), counted=list.filter(p=>tsCounts[p.id]), diff=counted.filter(p=>tsCounts[p.id].variance!==0);
+  if(!confirm(`Finalize team stocktake?\n\n${counted.length}/${list.length} counted · ${diff.length} with variance · ${list.length-counted.length} not counted\n\nStock for ${diff.length} part(s) will be adjusted by the counted difference.`)) return;
+  const F=window._fs, alerts=[], me=tsMe();
+  try{
+    for(let i=0;i<diff.length;i+=200){
+      const chunk=diff.slice(i,i+200);
+      if(F.writeBatch&&F.newDoc&&F.increment){
+        const b=F.writeBatch(F.db);
+        for(const p of chunk){ const c=tsCounts[p.id]; const d=Math.max(-(Number(p.qty)||0),c.variance); if(!d) continue;
+          const a=typeof alertPatch==='function'?alertPatch(p,{qty:(Number(p.qty)||0)+d}):{patch:{},alert:null}; if(a.alert) alerts.push(a.alert);
+          b.update(F.doc(F.db,'parts',String(p.id)),{qty:F.increment(d),...a.patch});
+          b.set(F.newDoc('transactions'),{partId:String(p.id),partName:p.name,type:d>0?'in':'out',qty:Math.abs(d),date:s.date,note:`Stocktake adjustment (${c.systemQty} -> ${c.actualQty}, counted by ${c.countedBy})`,user:'Stocktake',createdAt:Date.now()}); }
+        await b.commit();
+      }else{
+        for(const p of chunk){ const c=tsCounts[p.id]; const nq=Math.max(0,(Number(p.qty)||0)+c.variance); const d=nq-(Number(p.qty)||0); if(!d) continue;
+          await F.setDoc(F.doc(F.db,'parts',String(p.id)),{qty:nq},{merge:true});
+          await F.addDoc(F.collection(F.db,'transactions'),{partId:String(p.id),partName:p.name,type:d>0?'in':'out',qty:Math.abs(d),date:s.date,note:`Stocktake adjustment (${c.systemQty} -> ${c.actualQty}, counted by ${c.countedBy})`,user:'Stocktake',createdAt:Date.now()}); }
+      }
+    }
+    if(alerts.length&&typeof sendStockAlerts==='function') sendStockAlerts(alerts);
+    const summary={totalParts:list.length,verified:counted.length,matched:counted.length-diff.length,variances:diff.length,unverified:list.length-counted.length};
+    await F.setDoc(F.doc(F.db,'stocktakes',s.id),{status:'finalized',finishedAt:Date.now(),finishedByName:me.name||'',summary},{merge:true});
+    if(typeof exportStkReport==='function') exportStkReport(tsRecord(s,list,summary));
+    toast(`Team stocktake finalized: ${diff.length} part(s) adjusted ✓`);
+  }catch(e){ toast('Could not finalize: '+(e.code||e.message)); }
+}
+function tsRecord(s,list,summary){
+  return {date:s.date,...summary,items:list.map(p=>{ const c=tsCounts[p.id]; return {partName:p.name,partCode:p.code||'',partCat:tsCat(p),partLoc:p.loc||'',unit:p.unit||'',systemQty:c?c.systemQty:p.qty,actualQty:c?c.actualQty:null,variance:c?c.variance:null,verified:!!c,note:c?((c.note?c.note+' · ':'')+'by '+c.countedBy):''}; })};
+}
+async function tsHistoryHtml(){
+  try{
+    const F=window._fs, s=await F.getDocs(F.query(F.collection(F.db,'stocktakes'),F.where('status','==','finalized')));
+    const rows=s.docs.map(d=>({...d.data(),id:d.id})).sort((a,b)=>(b.finishedAt||0)-(a.finishedAt||0)).slice(0,8);
+    if(!rows.length) return '';
+    return '<div class="ts-sec">Finished team stocktakes</div><div style="overflow-x:auto"><table><tr><th>Date</th><th>Counted</th><th>Variance</th><th>By</th><th></th></tr>'+rows.map(r=>`<tr><td>${tsE(r.date)}</td><td>${r.summary?r.summary.verified+'/'+r.summary.totalParts:'-'}</td><td>${r.summary?r.summary.variances:'-'}</td><td>${tsE(r.finishedByName||'')}</td><td><button class="act" style="padding:5px 10px" onclick="tsExportOld('${tsE(r.id)}')">Excel</button></td></tr>`).join('')+'</table></div>';
+  }catch(e){ return ''; }
+}
+async function tsExportOld(id){
+  const F=window._fs; const d=(await F.getDocs(F.query(F.collection(F.db,'stocktakes'),F.where('status','==','finalized')))).docs.find(x=>x.id===id); if(!d) return;
+  const s={...d.data(),id}, c=await F.getDocs(F.collection(F.db,'stocktakes',id,'counts'));
+  const saved=tsCounts; tsCounts={}; c.docs.forEach(x=>tsCounts[x.id]=x.data());
+  const list=tsPartsIn(s); exportStkReport(tsRecord(s,list,s.summary||{})); tsCounts=saved;
+}
+// Banners: Stocktake tab (everyone with stocktake), and Inventory for a PIC without the Stocktake tab
+function tsBanner(){
+  const s=tsOpen, mine=s?tsMyCats(s):[];
+  [['stk-idle','ts-b1',true],['inv','ts-b2',false]].forEach(([host,id,always])=>{
+    const h=document.getElementById(host); if(!h) return; let b=document.getElementById(id);
+    const want=s&&(always||(mine.length&&!(typeof can==='function'&&can('stocktake'))));
+    if(!want){ if(b) b.remove(); return; }
+    if(!b){ b=document.createElement('div'); b.id=id; b.className='ts-banner'; h.insertBefore(b,h.firstChild); }
+    b.innerHTML=`<span style="flex:1;min-width:0"><b>Team stocktake in progress (${tsE(s.date)})</b>${mine.length?' · Your categories: '+mine.map(tsE).join(', '):''}</span><button class="act" onclick="openTeamStk()" style="padding:8px 14px">Open</button>`;
+  });
+}
+(function(){
+  // Team stocktake button on the Stocktake screen
+  const idle=document.getElementById('stk-idle');
+  if(idle&&!document.getElementById('ts-start')){
+    const b=document.createElement('button'); b.id='ts-start'; b.className='act'; b.style.cssText='width:100%;justify-content:center;padding:12px;margin-bottom:12px;font-weight:600';
+    b.textContent='👥 Team stocktake (assign categories to PICs)'; b.onclick=openTeamStk;
+    const solo=idle.querySelector('.sub-btn'); solo?solo.parentNode.insertBefore(b,solo.nextSibling):idle.appendChild(b);
+  }
+  document.getElementById('m-tstk').addEventListener('click',e=>{ if(e.target.id==='m-tstk') closeM('m-tstk'); });
+  // Start watching once signed in
+  setInterval(()=>{ if(!tsUnsubS&&tsMe().uid&&window._fs&&typeof parts!=='undefined'&&parts.length) tsWatch(); if(tsOpen) tsBanner(); },2000);
+})();
+</script>

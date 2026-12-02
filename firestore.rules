@@ -216,6 +216,21 @@ service cloud.firestore {
         allow delete: if hasRole(tid, ['admin','manager','engineer','purchasing']);
       }
 
+      // Team stocktake: admin / manager / engineer start it and assign categories to PICs;
+      // any member records counts in their own name while it is open.
+      match /stocktakes/{sid} {
+        allow read: if isMember(tid);
+        allow create: if hasRole(tid, ['admin','manager','engineer']) && request.resource.data.status == 'open';
+        allow update: if hasRole(tid, ['admin','manager','engineer']);
+        match /counts/{pid} {
+          allow read: if isMember(tid);
+          allow create, update: if isMember(tid)
+            && request.resource.data.countedByUid == request.auth.uid
+            && request.resource.data.actualQty is int && request.resource.data.actualQty >= 0
+            && get(/databases/$(db)/documents/tenants/$(tid)/stocktakes/$(sid)).data.status == 'open';
+        }
+      }
+
       // Audit trail: anyone in the company adds entries in their own name;
       // nobody can edit or delete them. Admin and manager read them.
       match /auditLog/{id} {

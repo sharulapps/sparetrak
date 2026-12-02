@@ -123,6 +123,14 @@ try {
   await adm.reload(); await inApp(adm); await adm.waitForFunction(() => parts.length > 0, null, { timeout: 15000 });
   await adm.evaluate(() => tab('stk', document.querySelector('.nav-btn[onclick*="stk"]'))); await adm.waitForTimeout(600);
   check('Old app: unfinished stocktake continues after closing the app', await adm.evaluate(() => !!stkSession && stkSession.items[0].actualQty === 4 && /^1\/1 verified/.test(document.getElementById('stk-progress-text').textContent.trim())));
+  // Team stocktake on the old app (root stocktakes/)
+  await adm.evaluate(() => { if (stkSession) { stkSession = null; } document.querySelectorAll('.overlay.open').forEach(o => o.classList.remove('open')); openTeamStk(); });
+  await adm.waitForSelector('#m-tstk select.ts-pic', { timeout: 15000 });
+  await adm.evaluate(() => { document.querySelectorAll('#m-tstk select.ts-pic').forEach(s => s.value = currentUser.uid); return tsCreate(); });
+  await adm.waitForFunction(() => !!tsOpen, null, { timeout: 10000 });
+  await adm.evaluate(() => tsStartCount(parts[0].id)); await adm.fill('#ts-actual', '2'); await adm.evaluate(() => tsSaveCount(parts[0].id));
+  await adm.waitForTimeout(800); await adm.evaluate(() => tsFinalize()); await adm.waitForTimeout(2000);
+  check('Old app: team stocktake counts and finalizes (5 → 2)', (await db.doc('parts/p1').get()).data().qty === 2 && (await db.collection('stocktakes').get()).docs[0].data().status === 'finalized');
 } catch (e) { console.error('E2E error:', e); results.push(false); }
 await browser.close();
 try { process.kill(-server.pid); } catch (e) {}
