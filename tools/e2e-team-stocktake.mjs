@@ -16,6 +16,8 @@ const db = admin.firestore();
 const pdocs = (await db.collection('tenants/mnsb/parts').get()).docs;
 const P = code => pdocs.find(d => d.data().code === code);
 const qty = async code => (await P(code).ref.get()).data().qty;
+// Unit costs: stock value W15 1000, 100ET 150, fuse 120, EPU-8 24, actuator 0 → A: W15, 100ET · B: fuse · C: rest
+for (const [c, cost] of Object.entries({ MAINTE00311: 10, MAINTE00020: 50, MAINTP00030: 4, MAINTW00015: 1000, MAINTW00056: 500 })) await P(c).ref.update({ cost, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
 
 const LOCAL = [[/xlsx\/0\.18\.5\/xlsx\.full\.min\.js$/, 'node_modules/xlsx/dist/xlsx.full.min.js']];
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
@@ -69,6 +71,9 @@ try {
   await tech.evaluate(() => tsClaim('ALL M/C')); await tech.waitForTimeout(600);
   const shown = await tech.evaluate(() => [...document.querySelectorAll('#m-tstk .ts-row .ts-sub')].map(e => e.textContent));
   check('After Take: "My categories" lists only ALL M/C', shown.length === 2 && shown.every(t => /ALL M\/C/.test(t)), String(shown.length));
+  const order = await tech.evaluate(() => [...document.querySelectorAll('#m-tstk .ts-row')].map(r => r.querySelector('.ts-abc').textContent + ' ' + r.querySelector('.ts-sub').textContent.split(' · ')[0]));
+  check('Highest value first, with A/B/C priority (100ET A before fuse B)', order.join() === 'A MAINTE00020,B MAINTE00311', order.join());
+  check('Category list: most valuable category first (W/JET), with its A count', await tech.evaluate(() => { const rows = [...document.querySelectorAll('#m-tstk table')[0].querySelectorAll('tr')].slice(1).map(r => r.cells[0].textContent.trim()); return rows[0] === 'W/JET 1 A'; }));
   await count(tech, 'MAINTE00311', 10);   // fuse: system 12 → counted 10
   await count(tech, 'MAINTE00020', 3);    // 100ET: match
   check('Blind count: system qty (12) not shown before entering the count', !/\b12\b/.test(blind.form) && !/system/i.test(blind.form), blind.form.replace(/\s+/g, ' ').slice(0, 120));
@@ -85,7 +90,7 @@ try {
   check('Technician cannot count W/JET (taken by the manager)', await tech.evaluate(() => { tsView.cat = 'all'; tsView.filter = 'all'; tsRender(); return [...document.querySelectorAll('#m-tstk .ts-row')].filter(r => /W\/JET/.test(r.textContent)).every(r => r.classList.contains('locked')); }));
   await mgr.waitForFunction(() => /4\/5/.test(document.getElementById('ts-body').textContent), null, { timeout: 10000 });
   const t = (await mgr.textContent('#ts-body')).replace(/\s+/g, ' ');
-  check('Live table: ALL M/C 2/2 Hafiz, W/JET 2/2 You, PNEUMATIC available', /ALL M\/C2\/2 ✓Hafiz/.test(t) && /W\/JET2\/2 ✓You/.test(t) && /PNEUMATIC0\/1Available/.test(t), t.slice(0, 260));
+  check('Live table: ALL M/C 2/2 Hafiz, W/JET 2/2 You, PNEUMATIC available', /ALL M\/C( \d A)?2\/2 ✓Hafiz/.test(t) && /W\/JET( \d A)?2\/2 ✓You/.test(t) && /PNEUMATIC0\/1Available/.test(t), t.slice(0, 260));
   await mgr.screenshot({ path: 'screenshots/99-team-stocktake-progress.png' });
   // Release frees the category
   await tech.evaluate(() => tsRelease('ALL M/C')); await tech.waitForTimeout(600);

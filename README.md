@@ -180,6 +180,8 @@ Stocktake → **Team stocktake (each person picks categories)**. Admin / manager
 - Everyone who signs in (technicians too, via a banner on Inventory) opens it and taps **Take** on the categories they will count. A taken category is locked for others (first come); **Release** gives it back, and a lead can **Free up** anyone's category. Counts already saved are kept.
 - Each count is saved to the cloud at once (`stocktakes/{id}/counts/{partId}`, claims in `stocktakes/{id}/claims/{category}`), so several people count at the same time and nothing is lost if the app closes. The category table shows who is counting what and progress, live.
 - Admin / manager / engineer **Finalize**: each counted part is adjusted by its counted difference on today's stock (IN / OUT after the count are kept), with a transaction "Stocktake adjustment (… counted by …)" and an Excel report. Finished team stocktakes are listed with their report.
+- **Blind count**: the person counting does not see the system qty; the variance shows once the actual qty is typed.
+- **Priority by value**: parts are listed highest stock value first (qty × unit cost) with an A / B / C tag (A = parts making 80% of the store value, B next 15%, C the rest); categories with the most value are listed first with their A count. Sort by location or name is also available. The single-person stocktake lists parts by value too.
 - The single-person stocktake still works and keeps its progress on the device until finalized.
 
 Rules: `stocktakes` (read members; create by store roles; update by leads), `claims` (create in own name only, first come; delete by self or a lead), `counts` (own name, only while open). **Re-publish firestore.rules.** Test: `npm run e2e:team-stocktake`.

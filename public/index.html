@@ -6311,7 +6311,10 @@ async function importTxnHistory(file){
       if(confirm('You have an unfinished stocktake from '+d.date+' ('+n+' part(s) counted).\n\nOK = continue it\nCancel = start a new one (the unfinished one is discarded)')){ restore(); return; }
       clearDraft();
     }
-    const r=_start.apply(this,arguments); saveDraft(); return r;
+    const r=_start.apply(this,arguments);
+    // Count the most valuable parts first (stock value = qty × unit cost)
+    try{ const val=i=>{ const p=partOf(i.partId); return p?Math.max(0,Number(p.qty)||0)*(Number(p.cost)||0):0; }; stkSession.items.sort((a,b)=>val(b)-val(a)); renderStkList(); }catch(e){}
+    saveDraft(); return r;
   };
   const _verify=window.submitVerify;
   window.submitVerify=function(){
@@ -6365,6 +6368,8 @@ async function importTxnHistory(file){
 #m-tstk .ts-row{display:flex;gap:10px;align-items:center;padding:10px 12px;border:1px solid var(--border);border-radius:12px;margin-bottom:8px;background:var(--bg)}
 #m-tstk .ts-row.done{background:var(--green-bg)} #m-tstk .ts-row.diff{background:var(--amber-bg)}
 #m-tstk .ts-row.tap{cursor:pointer}
+#m-tstk .ts-abc{flex-shrink:0;width:28px;height:28px;border-radius:8px;display:grid;place-items:center;font-weight:800;font-size:13px}
+#m-tstk .ts-abc-A{background:#FEE2E2;color:#B91C1C} #m-tstk .ts-abc-B{background:#FEF3C7;color:#92400E} #m-tstk .ts-abc-C{background:var(--bg2);color:var(--text3)}
 #m-tstk .ts-row.locked{opacity:.55}
 #m-tstk .ts-name{font-weight:600;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #m-tstk .ts-sub{font-size:12px;color:var(--text2);margin-top:2px}
@@ -6395,7 +6400,7 @@ async function importTxnHistory(file){
 <script>
 // Team stocktake: one shared session; each person who signs in picks the categories they will count
 // (a category taken by someone is locked for others). Leads finalize.
-let tsOpen=null, tsCounts={}, tsClaims={}, tsUnsubS=null, tsUnsubC=null, tsUnsubK=null, tsView={cat:'mine',filter:'pending',q:''}, tsEdit=null;
+let tsOpen=null, tsCounts={}, tsClaims={}, tsUnsubS=null, tsUnsubC=null, tsUnsubK=null, tsView={cat:'mine',filter:'pending',q:'',sort:'value'}, tsEdit=null;
 const TS_LEAD=['admin','manager','engineer'];
 const TS_START=['admin','manager','engineer','production','finance','purchasing'];
 function tsMe(){ return (typeof currentUser!=='undefined'&&currentUser)||{}; }
@@ -6407,6 +6412,18 @@ function tsE(v){ return typeof supEsc==='function'?supEsc(v):String(v==null?'':v
 function tsJs(v){ return tsE(String(v).replace(/\\/g,'\\\\').replace(/'/g,"\\'")); }
 function tsCats(s){ return s.cats||Object.keys(s.assign||{}); }
 function tsPartsIn(s){ const cats=new Set(tsCats(s)); return (typeof parts!=='undefined'?parts:[]).filter(p=>cats.has(tsCat(p))); }
+function tsValue(p){ return Math.max(0,Number(p.qty)||0)*(Number(p.cost)||0); }
+function tsAbc(list){
+  const tot=list.reduce((a,p)=>a+tsValue(p),0), out={}; let run=0;
+  list.slice().sort((a,b)=>tsValue(b)-tsValue(a)).forEach(p=>{ const v=tsValue(p); run+=v; out[p.id]=!v||!tot?'C':(run-v)/tot<0.8?'A':(run-v)/tot<0.95?'B':'C'; });
+  return out;
+}
+function tsSort(list){
+  const by=tsView.sort;
+  if(by==='name') return list.slice().sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+  if(by==='loc') return list.slice().sort((a,b)=>String(a.loc||'').localeCompare(String(b.loc||''))||String(a.name).localeCompare(String(b.name)));
+  return list.slice().sort((a,b)=>tsValue(b)-tsValue(a)||(Number(b.cost)||0)-(Number(a.cost)||0)||String(a.name).localeCompare(String(b.name)));
+}
 function tsClaimOf(cat){ return tsClaims[tsKey(cat)]||null; }
 function tsMyCats(s){ const me=tsMe().uid; return tsCats(s).filter(c=>{ const k=tsClaimOf(c); return k&&k.uid===me; }); }
 function tsCanCount(cat){ if(tsIsLead()) return true; const k=tsClaimOf(cat); return !!k&&k.uid===tsMe().uid; }
@@ -6440,18 +6457,22 @@ function tsRender(){
   const counted=list.filter(p=>tsCounts[p.id]).length, pct=list.length?Math.round(counted/list.length*100):0;
   const varN=list.filter(p=>tsCounts[p.id]&&tsCounts[p.id].variance!==0).length;
   const per=c=>{ const ps=list.filter(p=>tsCat(p)===c); return {total:ps.length,done:ps.filter(p=>tsCounts[p.id]).length,diff:ps.filter(p=>tsCounts[p.id]&&tsCounts[p.id].variance!==0).length}; };
-  // category chooser
+  // category chooser (categories holding the most stock value first)
+  const abcAll=tsAbc(list), catVal=c=>list.filter(p=>tsCat(p)===c).reduce((a,p)=>a+tsValue(p),0);
+  cats.sort((a,b)=>catVal(b)-catVal(a)||a.localeCompare(b));
   const chooser=cats.map(c=>{ const k=tsClaimOf(c), st=per(c), mineC=k&&k.uid===me.uid;
     const btn=!k?`<button class="act" style="padding:6px 14px" onclick="tsClaim('${tsJs(c)}')">Take</button>`
       :mineC?`<button class="act" style="padding:6px 12px" onclick="tsRelease('${tsJs(c)}')">Release</button>`
       :(tsIsLead()?`<button class="act" style="padding:6px 12px" onclick="tsRelease('${tsJs(c)}')">Free up</button>`:'');
-    return `<tr${mineC?' style="background:var(--blue-bg,#EAF1FE)"':''}><td><b>${tsE(c)}</b></td><td>${st.done}/${st.total}${st.total&&st.done===st.total?' ✓':''}</td><td>${k?(mineC?'<b>You</b>':tsE(k.name)):'<span style="color:var(--text3)">Available</span>'}</td><td style="text-align:right">${btn}</td></tr>`; }).join('');
+    const nA=list.filter(p=>tsCat(p)===c&&abcAll[p.id]==='A').length;
+    return `<tr${mineC?' style="background:var(--blue-bg,#EAF1FE)"':''}><td><b>${tsE(c)}</b>${nA?` <span class="ts-abc ts-abc-A" style="display:inline-grid;width:auto;height:auto;padding:1px 6px;font-size:11px">${nA} A</span>`:''}</td><td>${st.done}/${st.total}${st.total&&st.done===st.total?' ✓':''}</td><td>${k?(mineC?'<b>You</b>':tsE(k.name)):'<span style="color:var(--text3)">Available</span>'}</td><td style="text-align:right">${btn}</td></tr>`; }).join('');
   let show=list;
   if(tsView.cat==='mine') show=show.filter(p=>mine.includes(tsCat(p)));
   else if(tsView.cat!=='all') show=show.filter(p=>tsCat(p)===tsView.cat);
   if(tsView.filter==='pending') show=show.filter(p=>!tsCounts[p.id]);
   if(tsView.filter==='diff') show=show.filter(p=>tsCounts[p.id]&&tsCounts[p.id].variance!==0);
   if(tsView.q) show=typeof searchParts==='function'?searchParts(show,tsView.q):show.filter(p=>(p.name+' '+p.code).toLowerCase().includes(tsView.q.toLowerCase()));
+  show=tsSort(show); const abc=tsAbc(list);
   const noMine=tsView.cat==='mine'&&!mine.length;
   body.innerHTML=`
     <div class="ts-bar"><i style="width:${pct}%"></i></div>
@@ -6463,11 +6484,13 @@ function tsRender(){
     <div class="ts-ctl">
       <input id="ts-q" placeholder="Search part or code" value="${tsE(tsView.q)}" oninput="tsView.q=this.value;tsRender();const e=document.getElementById('ts-q');e.focus();e.setSelectionRange(e.value.length,e.value.length)">
       <select onchange="tsView.cat=this.value;tsRender()"><option value="mine" ${tsView.cat==='mine'?'selected':''}>My categories</option><option value="all" ${tsView.cat==='all'?'selected':''}>All categories</option>${cats.map(c=>`<option value="${tsE(c)}" ${tsView.cat===c?'selected':''}>${tsE(c)}</option>`).join('')}</select>
+      <select onchange="tsView.sort=this.value;tsRender()"><option value="value" ${tsView.sort==='value'?'selected':''}>Highest value first</option><option value="loc" ${tsView.sort==='loc'?'selected':''}>By location</option><option value="name" ${tsView.sort==='name'?'selected':''}>By name</option></select>
       <select onchange="tsView.filter=this.value;tsRender()"><option value="pending" ${tsView.filter==='pending'?'selected':''}>Not counted</option><option value="all" ${tsView.filter==='all'?'selected':''}>All parts</option><option value="diff" ${tsView.filter==='diff'?'selected':''}>With variance</option></select>
     </div>
     ${noMine?'<div class="empty" style="padding:16px 0">Tap <b>Take</b> on a category above to start counting it.</div>'
     :show.length?show.slice(0,300).map(p=>{ const c=tsCounts[p.id], cat=tsCat(p), ok=tsCanCount(cat), v=c?c.variance:null, k=tsClaimOf(cat);
       return `<div class="ts-row ${c?(v===0?'done':'diff'):''} ${ok?'tap':'locked'}" ${ok?`onclick="tsStartCount('${tsJs(p.id)}')"`:''}>
+        <span class="ts-abc ts-abc-${abc[p.id]}" title="${abc[p.id]==='A'?'High value: count first':abc[p.id]==='B'?'Medium value':'Low value'}">${abc[p.id]}</span>
         <div style="flex:1;min-width:0"><div class="ts-name">${tsE(p.name)}</div>
         <div class="ts-sub">${tsE(p.code||'-')} · ${tsE(cat)} · ${tsE(p.loc||'-')}${c?` · counted by ${tsE(c.countedBy||'')}`:(ok?'':(k?' · '+tsE(k.name):' · take this category to count'))}</div></div>
         <div class="ts-val"><b style="color:${v===null?'var(--text3)':v===0?'var(--green-text)':v>0?'var(--blue)':'var(--red-text)'}">${c?c.actualQty:'–'}</b><span style="font-size:11px;color:var(--text3)">${c?(v===0?'match':(v>0?'+':'')+v):'not counted'}</span></div></div>`; }).join('')

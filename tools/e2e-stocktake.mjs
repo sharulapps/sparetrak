@@ -41,7 +41,10 @@ const progress = () => p.textContent('#stk-progress-text');
 try {
   await p.goto(BASE + '/index.html'); await login();
   // fuse: system 12, counted 10 (−2) · 100ET: system 3, counted 3 (match)
+  for (const [c, cost] of Object.entries({ MAINTE00311: 10, MAINTE00020: 50, MAINTW00015: 1000 })) await P(c).ref.update({ cost, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
+  await p.waitForFunction(() => parts.find(x => x.code === 'MAINTW00015').cost === 1000, null, { timeout: 10000 });
   await openStk(); await p.evaluate(() => startStocktake());
+  check('Single-person stocktake lists the most valuable parts first', await p.evaluate(() => stkSession.items.slice(0, 3).map(i => i.partCode).join() === 'MAINTW00015,MAINTE00020,MAINTE00311'));
   await count('MAINTE00311', 10); await count('MAINTE00020', 3);
   check('Two parts counted', /^2\/5 verified/.test((await progress()).trim()), (await progress()).trim());
 
