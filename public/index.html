@@ -6270,3 +6270,90 @@ async function importTxnHistory(file){
   after.parentNode.insertBefore(b,after.nextSibling);
 })();
 </script>
+
+<!-- ═══ STOCKTAKE AUTOSAVE: an unfinished stocktake survives closing the app, reloads and sign-out, until it is finalized or cancelled ═══ -->
+<script>
+(function(){
+  // One saved stocktake per company on this device (null while no company is signed in)
+  const key=()=>typeof tenantKey!=='function'?'sp_stk_draft':(typeof TID!=='undefined'&&TID?tenantKey('sp_stk_draft'):null);
+  function saveDraft(){
+    try{ const k=key(); if(stkSession&&k) localStorage.setItem(k,JSON.stringify({...stkSession,savedAt:new Date().toISOString()})); }catch(e){}
+  }
+  function clearDraft(){ try{ const k=key(); if(k) localStorage.removeItem(k); }catch(e){} }
+  function readDraft(){ try{ const k=key(); const d=k&&JSON.parse(localStorage.getItem(k)||'null'); return d&&Array.isArray(d.items)?d:null; }catch(e){ return null; } }
+  const partOf=id=>(typeof parts!=='undefined'?parts:[]).find(p=>String(p.id)===String(id));
+  function showActive(){
+    document.getElementById('stk-idle').style.display='none';
+    document.getElementById('stk-active').style.display='block';
+    document.getElementById('stk-session-title').textContent='Stocktake - '+stkSession.date;
+    updateStkProgress(); renderStkList();
+  }
+  // Bring back a saved stocktake. Items not counted yet take today's system qty; parts added since
+  // are added as pending, parts deleted since are dropped (if not counted).
+  function restore(silent){
+    if(stkSession||typeof parts==='undefined'||!parts.length) return false;
+    const d=readDraft(); if(!d) return false;
+    const have=new Set();
+    d.items=d.items.filter(i=>{ const p=partOf(i.partId); if(!p&&!i.verified) return false; have.add(String(i.partId)); if(p&&!i.verified) i.systemQty=p.qty; return true; });
+    parts.forEach(p=>{ if(!have.has(String(p.id))) d.items.push({partId:p.id,partName:p.name,partCode:p.code||'',partCat:p.cat||'',partLoc:p.loc||'',unit:p.unit,systemQty:p.qty,actualQty:null,variance:null,note:'',verified:false}); });
+    delete d.savedAt;
+    stkSession=d; showActive(); saveDraft();
+    if(!silent){ const n=d.items.filter(i=>i.verified).length; toast('Stocktake resumed: '+n+'/'+d.items.length+' already counted ✓'); }
+    return true;
+  }
+  window.stkRestoreDraft=restore;
+
+  const _start=window.startStocktake;
+  window.startStocktake=function(){
+    const d=readDraft();
+    if(d&&!stkSession){
+      const n=d.items.filter(i=>i.verified).length;
+      if(confirm('You have an unfinished stocktake from '+d.date+' ('+n+' part(s) counted).\n\nOK = continue it\nCancel = start a new one (the unfinished one is discarded)')){ restore(); return; }
+      clearDraft();
+    }
+    const r=_start.apply(this,arguments); saveDraft(); return r;
+  };
+  const _verify=window.submitVerify;
+  window.submitVerify=function(){
+    // Compare with the stock as it is now (it may have moved since the stocktake started)
+    const it=stkSession&&stkSession.items.find(i=>String(i.partId)===String(document.getElementById('sv-part-id').value));
+    const p=it&&partOf(it.partId); if(it&&p) it.systemQty=p.qty;
+    it&&(it.countedAt=new Date().toISOString());
+    const r=_verify.apply(this,arguments); saveDraft(); return r;
+  };
+  const _cancel=window.cancelStocktake;
+  window.cancelStocktake=function(){ const r=_cancel.apply(this,arguments); if(!stkSession) clearDraft(); return r; };
+  const _final=window.finalizeStocktake;
+  window.finalizeStocktake=async function(){
+    if(!stkSession) return;
+    // A stocktake that ran over hours or days: keep IN / OUT made after a part was counted.
+    // The adjustment is the counted difference, applied to the stock as it is now.
+    for(const it of stkSession.items){
+      if(!it.verified) continue;
+      const p=partOf(it.partId); if(!p) continue;
+      if(Number(p.qty)!==Number(it.systemQty)){
+        const v=it.variance; it.systemQty=p.qty; it.actualQty=Math.max(0,Number(p.qty)+v); it.variance=it.actualQty-it.systemQty;
+      }
+    }
+    saveDraft();
+    const r=await _final.apply(this,arguments);
+    if(!stkSession) clearDraft();
+    return r;
+  };
+  // Open the Stocktake tab: continue a saved one
+  const _tab=window.tab;
+  window.tab=function(id){ const r=_tab.apply(this,arguments); if(id==='stk') restore(); return r; };
+  // Save on every way out of the app
+  document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='hidden') saveDraft(); });
+  window.addEventListener('pagehide',saveDraft);
+  // The idle screen says there is one to continue
+  setInterval(()=>{
+    const idle=document.getElementById('stk-idle'); if(!idle) return;
+    let b=document.getElementById('stk-resume');
+    const d=!stkSession&&readDraft();
+    if(d&&!b){ b=document.createElement('div'); b.id='stk-resume'; b.style.cssText='background:var(--amber-bg,#FEF3DC);border:1px solid #F59E0B;border-radius:12px;padding:12px 14px;margin-bottom:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13px'; idle.insertBefore(b,idle.firstChild); }
+    if(b&&!d){ b.remove(); return; }
+    if(b&&d){ const n=d.items.filter(i=>i.verified).length; const t='Unfinished stocktake from '+d.date+': '+n+'/'+d.items.length+' counted.'; if(b.dataset.t!==t){ b.dataset.t=t; b.innerHTML='<span style="flex:1;min-width:0"><b>'+t+'</b> Progress is saved on this device until you finalize.</span><button class="act" onclick="stkRestoreDraft()" style="padding:8px 14px">Continue</button>'; } }
+  },1500);
+})();
+</script>

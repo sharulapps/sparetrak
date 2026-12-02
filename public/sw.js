@@ -1,4 +1,4 @@
-const CACHE = 'sparetrak-v28';
+const CACHE = 'sparetrak-v29';
 const URLS = ['/', '/index.html', '/manifest.json', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', e => {

@@ -117,6 +117,12 @@ try {
   await adm.waitForTimeout(2500);
   const ht = (await db.collection('transactions').get()).docs.map(d => d.data()).filter(t => t.imported);
   check('Old app: history import adds the matched rows (DD/MM date too), stock unchanged', ht.length === 2 && ht.some(t => t.type === 'in' && t.date === '2026-03-05' && t.qty === 4) && (await db.doc('parts/p1').get()).data().qty === 5, JSON.stringify(ht.map(t => t.date + ' ' + t.type)));
+  // Stocktake progress survives closing the app (old app)
+  await adm.evaluate(() => { document.querySelectorAll('.overlay.open').forEach(o => o.classList.remove('open')); tab('stk', document.querySelector('.nav-btn[onclick*="stk"]')); startStocktake(); openVerify(parts[0].id); });
+  await adm.fill('#sv-actual', '4'); await adm.evaluate(() => submitVerify());
+  await adm.reload(); await inApp(adm); await adm.waitForFunction(() => parts.length > 0, null, { timeout: 15000 });
+  await adm.evaluate(() => tab('stk', document.querySelector('.nav-btn[onclick*="stk"]'))); await adm.waitForTimeout(600);
+  check('Old app: unfinished stocktake continues after closing the app', await adm.evaluate(() => !!stkSession && stkSession.items[0].actualQty === 4 && /^1\/1 verified/.test(document.getElementById('stk-progress-text').textContent.trim())));
 } catch (e) { console.error('E2E error:', e); results.push(false); }
 await browser.close();
 try { process.kill(-server.pid); } catch (e) {}
