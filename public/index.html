@@ -6424,6 +6424,33 @@ function tsSort(list){
   if(by==='loc') return list.slice().sort((a,b)=>String(a.loc||'').localeCompare(String(b.loc||''))||String(a.name).localeCompare(String(b.name)));
   return list.slice().sort((a,b)=>tsValue(b)-tsValue(a)||(Number(b.cost)||0)-(Number(a.cost)||0)||String(a.name).localeCompare(String(b.name)));
 }
+let tsEditCats=false;
+// Leads can add or remove categories while the stocktake is open
+function tsRenderEditCats(body){
+  const s=tsOpen, inc=new Set(tsCats(s)), all={};
+  (typeof parts!=='undefined'?parts:[]).forEach(p=>{ const c=tsCat(p); all[c]=(all[c]||0)+1; });
+  inc.forEach(c=>{ if(!(c in all)) all[c]=0; });
+  const done=c=>(typeof parts!=='undefined'?parts:[]).filter(p=>tsCat(p)===c&&tsCounts[p.id]).length;
+  body.innerHTML=`<div style="font-size:13px;color:var(--text2);margin-bottom:10px">Untick a category to remove it from this stocktake, or tick one to add it. Counts already saved for a removed category are not used when you finalize.</div>
+    <div class="ts-ctl"><button class="act" onclick="document.querySelectorAll('#m-tstk .ts-inc').forEach(c=>c.checked=true)">Select all</button><button class="act" onclick="document.querySelectorAll('#m-tstk .ts-inc').forEach(c=>c.checked=false)">Clear</button></div>
+    <div style="overflow-x:auto" id="ts-editcats"><table><tr><th style="width:44px"></th><th>Category</th><th>Parts</th><th>Counted</th><th>Counting</th></tr>
+    ${Object.keys(all).sort().map(c=>{ const k=tsClaimOf(c); return `<tr><td><input type="checkbox" class="ts-inc" data-cat="${tsE(c)}" ${inc.has(c)?'checked':''} style="width:20px;height:20px"></td><td><b>${tsE(c)}</b></td><td>${all[c]}</td><td>${done(c)||''}</td><td>${k?tsE(k.name):''}</td></tr>`; }).join('')}</table></div>
+    <div style="display:flex;gap:8px;margin-top:14px"><button class="act" style="flex:1;justify-content:center" onclick="tsEditCats=false;tsRender()">Back</button><button class="sub-btn" style="flex:2;margin:0" onclick="tsSaveCats()">Save categories</button></div>`;
+}
+async function tsSaveCats(){
+  const s=tsOpen; if(!s) return;
+  const cats=[...document.querySelectorAll('#m-tstk .ts-inc')].filter(c=>c.checked).map(c=>c.dataset.cat);
+  if(!cats.length){ toast('Keep at least one category, or use Cancel stocktake'); return; }
+  const removed=tsCats(s).filter(c=>!cats.includes(c));
+  const counted=removed.reduce((a,c)=>a+(typeof parts!=='undefined'?parts:[]).filter(p=>tsCat(p)===c&&tsCounts[p.id]).length,0);
+  if(removed.length&&!confirm('Remove '+removed.join(', ')+' from this stocktake?'+(counted?'\n\n'+counted+' part(s) already counted there will not be adjusted.':''))) return;
+  const F=window._fs;
+  try{
+    await F.setDoc(F.doc(F.db,'stocktakes',s.id),{cats,catsEditedBy:tsMe().name||'',catsEditedAt:Date.now()},{merge:true});
+    for(const c of removed){ if(tsClaimOf(c)) try{ await F.deleteDoc(F.doc(F.db,'stocktakes',s.id,'claims',tsKey(c))); }catch(e){} }
+  }catch(e){ toast('Could not save: '+(e.code||e.message)); return; }
+  tsOpen={...s,cats}; tsEditCats=false; tsRender(); toast('Categories updated ✓');
+}
 function tsClaimOf(cat){ return tsClaims[tsKey(cat)]||null; }
 function tsMyCats(s){ const me=tsMe().uid; return tsCats(s).filter(c=>{ const k=tsClaimOf(c); return k&&k.uid===me; }); }
 function tsCanCount(cat){ if(tsIsLead()) return true; const k=tsClaimOf(cat); return !!k&&k.uid===tsMe().uid; }
@@ -6450,8 +6477,16 @@ function openTeamStk(){ tsWatch(); document.getElementById('m-tstk').classList.a
 
 function tsRender(){
   const m=document.getElementById('m-tstk'); if(!m||!m.classList.contains('open')) return;
+  const g=id=>document.getElementById(id), keep={pid:g('ts-actual')&&g('ts-actual').dataset.pid,a:g('ts-actual')&&g('ts-actual').value,n:g('ts-note')&&g('ts-note').value,f:document.activeElement&&document.activeElement.id};
+  tsRenderInner();
+  if(keep.a!=null&&g('ts-actual')&&g('ts-actual').dataset.pid===keep.pid){ g('ts-actual').value=keep.a; if(g('ts-note')) g('ts-note').value=keep.n||''; if(tsEdit) tsShowVar(tsEdit); }
+  if(keep.f&&g(keep.f)&&keep.f!=='ts-q'){ try{ g(keep.f).focus(); }catch(e){} }
+}
+function tsRenderInner(){
+  const m=document.getElementById('m-tstk');
   const body=document.getElementById('ts-body');
   if(!tsOpen) return tsRenderNew(body);
+  if(tsEditCats&&tsIsLead()){ if(document.getElementById('ts-editcats')) return; return tsRenderEditCats(body); }
   const s=tsOpen, list=tsPartsIn(s), me=tsMe(), cats=tsCats(s).slice().sort(), mine=tsMyCats(s);
   document.getElementById('ts-title').textContent='Team Stocktake · '+s.date;
   const counted=list.filter(p=>tsCounts[p.id]).length, pct=list.length?Math.round(counted/list.length*100):0;
@@ -6497,6 +6532,7 @@ function tsRender(){
       :'<div class="empty" style="padding:16px 0">'+(tsView.filter==='pending'?'All parts here are counted ✓':'No parts')+'</div>'}
     ${tsIsLead()?`<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px">
       <button class="sub-btn" style="flex:2;margin:0" onclick="tsFinalize()">Finalize & adjust stock (${counted}/${list.length} counted)</button>
+      <button class="act" style="flex:1;justify-content:center" onclick="tsEditCats=true;tsRender()">Edit categories</button>
       <button class="act" style="flex:1;justify-content:center;color:var(--red-text)" onclick="tsCancel()">Cancel stocktake</button></div>`
       :'<div style="font-size:12px;color:var(--text3);margin-top:14px">An admin, manager or engineer finalizes the stocktake when everyone is done.</div>'}`;
 }
@@ -6519,7 +6555,7 @@ function tsCountForm(pid){
   const c=tsCounts[pid];
   return `<div class="ts-count"><div class="ts-name" style="white-space:normal">${tsE(p.name)}</div>
     <div class="ts-sub">${tsE(p.code||'-')} · ${tsE(p.loc||'-')} · unit: ${tsE(p.unit||'-')}</div>
-    <div style="margin-top:10px"><label style="font-size:12px;color:var(--text2)">Actual qty counted</label><input id="ts-actual" type="number" min="0" inputmode="numeric" value="${c?c.actualQty:''}" oninput="tsShowVar('${tsJs(pid)}')"></div>
+    <div style="margin-top:10px"><label style="font-size:12px;color:var(--text2)">Actual qty counted</label><input id="ts-actual" data-pid="${tsE(pid)}" type="number" min="0" inputmode="numeric" value="${c?c.actualQty:''}" oninput="tsShowVar('${tsJs(pid)}')"></div>
     <div id="ts-var" style="text-align:center;font-size:15px;font-weight:700;margin-top:8px;min-height:22px"></div>
     <input id="ts-note" placeholder="Note (optional)" value="${tsE(c?c.note||'':'')}" style="margin-top:8px;font-size:14px;font-weight:400;text-align:left">
     <div style="display:flex;gap:8px;margin-top:10px"><button class="act" style="flex:1;justify-content:center" onclick="tsEdit=null;tsRender()">Back</button><button class="sub-btn" style="flex:2;margin:0" onclick="tsSaveCount('${tsJs(pid)}')">Save count</button></div></div>`;

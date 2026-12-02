@@ -92,6 +92,21 @@ try {
   const t = (await mgr.textContent('#ts-body')).replace(/\s+/g, ' ');
   check('Live table: ALL M/C 2/2 Hafiz, W/JET 2/2 You, PNEUMATIC available', /ALL M\/C( \d A)?2\/2 ✓Hafiz/.test(t) && /W\/JET( \d A)?2\/2 ✓You/.test(t) && /PNEUMATIC0\/1Available/.test(t), t.slice(0, 260));
   await mgr.screenshot({ path: 'screenshots/99-team-stocktake-progress.png' });
+  // Typing is not lost when someone else's count refreshes the screen
+  await tech.evaluate(() => { tsView.cat = 'all'; tsView.filter = 'all'; tsRender(); tsStartCount(parts.find(x => x.code === 'MAINTE00020').id); });
+  await tech.fill('#ts-actual', '7');
+  await mgr.evaluate(() => tsStartCount(parts.find(x => x.code === 'MAINTW00015').id)); await mgr.fill('#ts-actual', '1'); await mgr.evaluate(() => tsSaveCount(parts.find(x => x.code === 'MAINTW00015').id));
+  await tech.waitForTimeout(1200);
+  check("What a PIC is typing survives another person's save", await tech.inputValue('#ts-actual') === '7');
+  await tech.evaluate(() => { tsEdit = null; tsRender(); });
+  // A lead removes PNEUMATIC from the stocktake
+  await mgr.evaluate(() => { tsEditCats = true; tsRender(); });
+  await mgr.waitForSelector('#ts-editcats');
+  await mgr.evaluate(() => { document.querySelector('#m-tstk .ts-inc[data-cat="PNEUMATIC"]').checked = false; return tsSaveCats(); });
+  await mgr.waitForTimeout(800);
+  check('Lead can remove a category from the running stocktake', (await db.collection('tenants/mnsb/stocktakes').get()).docs[0].data().cats.join() === 'ALL M/C,W/JET' && /4\/4/.test(await mgr.textContent('#ts-body')));
+  await tech.waitForFunction(() => !tsCats(tsOpen).includes('PNEUMATIC'), null, { timeout: 10000 });
+  check('PICs see the category removed', true);
   // Release frees the category
   await tech.evaluate(() => tsRelease('ALL M/C')); await tech.waitForTimeout(600);
   check('Release frees the category (counts are kept)', await tech.evaluate(() => !tsClaimOf('ALL M/C') && !!tsCounts[parts.find(x => x.code === 'MAINTE00311').id]));
@@ -104,7 +119,7 @@ try {
   check('Adjustment transaction says who counted', (await db.collection('tenants/mnsb/transactions').where('user', '==', 'Stocktake').get()).docs.some(d => /counted by Hafiz/.test(d.data().note)));
   check('Excel report downloaded', !!f && /Stocktake_/.test(f.suggestedFilename()));
   const st = (await db.collection('tenants/mnsb/stocktakes').get()).docs[0].data();
-  check('Stocktake closed with summary', st.status === 'finalized' && st.summary.verified === 4 && st.summary.variances === 1 && st.summary.unverified === 1);
+  check('Stocktake closed with summary', st.status === 'finalized' && st.summary.verified === 4 && st.summary.variances === 1 && st.summary.unverified === 0 && st.summary.totalParts === 4);
   await tech.waitForFunction(() => !document.getElementById('ts-b2'), null, { timeout: 10000 });
   check('Banner disappears after finalize', true);
 } catch (e) { console.error('E2E error:', e); results.push(false); }
