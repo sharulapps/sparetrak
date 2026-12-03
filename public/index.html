@@ -2938,6 +2938,8 @@ async function confirmExcelImport(){
   document.querySelector('.nav-btn').classList.add('active');
 }
 
+// Stock effect of a transaction: IN and RETURN add to stock, OUT takes away
+function txnSign(t){ const q=Number(t.qty)||0; return (t.type==='in'||t.type==='return')?q:t.type==='out'?-q:0; }
 function exportExcel(){
   if(typeof XLSX === 'undefined'){toast('XLSX library not loaded yet, please try again');return;}
   const wb = XLSX.utils.book_new();
@@ -2997,7 +2999,7 @@ function exportExcel(){
     let balance = p.qty;
     // Go backwards to find opening
     sorted.slice().reverse().forEach(t => {
-      if(t.partId == p.id) balance = t.type==='in' ? balance - t.qty : balance + t.qty;
+      if(t.partId == p.id) balance -= txnSign(t);
     });
     balanceMap[p.id] = {opening: balance, running: balance};
   });
@@ -3006,12 +3008,12 @@ function exportExcel(){
   const txnRows = sorted.map(t => {
     const p = parts.find(x => x.id == t.partId)||{};
     if(balanceMap[t.partId] !== undefined){
-      balanceMap[t.partId].running += t.type==='in' ? t.qty : -t.qty;
+      balanceMap[t.partId].running += txnSign(t);
     }
     const bal = balanceMap[t.partId] ? balanceMap[t.partId].running : '-';
     return [
       t.date, t.partName, p.code||'', p.cat||'',
-      t.type.toUpperCase(), t.type==='in' ? t.qty : -t.qty,
+      t.type.toUpperCase(), txnSign(t),
       bal, t.note||'', t.user||''
     ];
   });
