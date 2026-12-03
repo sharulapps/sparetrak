@@ -4539,6 +4539,7 @@ document.getElementById('m-help').addEventListener('click',e=>{if(e.target===doc
 #m-life .life-sub{font-size:12px;color:var(--text2);margin-top:2px}
 #m-life .life-stats{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 #m-life .life-chip{font-size:11.5px;padding:3px 8px;border-radius:8px;background:var(--bg2);color:var(--text2);white-space:nowrap}
+#m-life .life-chip.life-mttf{background:#EAF1FE;color:#1D4ED8;font-weight:600}
 #m-life .life-chip b{color:var(--text)}
 #m-life .life-badge{font-size:11px;font-weight:700;padding:3px 8px;border-radius:10px;white-space:nowrap}
 #m-life .lb-over{background:var(--red-bg,#FEE2E2);color:var(--red-text,#B91C1C)}
@@ -4557,11 +4558,12 @@ document.getElementById('m-help').addEventListener('click',e=>{if(e.target===doc
     <span>Part Lifespan</span>
     <button class="close" aria-label="Close" onclick="closeM('m-life')"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
   </div>
-  <div style="font-size:12px;color:var(--text2);margin-bottom:10px">Days between OUTs of the same part on the same machine = how long the part lasts. Next change = last OUT + that many days. Use / year = quantity taken ÷ time between the first and last OUT. Returns are subtracted; OUTs on the same day count once. Needs at least 2 OUTs.</div>
+  <div style="font-size:12px;color:var(--text2);margin-bottom:10px">Days between OUTs of the same part on the same machine = how long the part lasts. <b>MTTF</b> (mean time to failure) = the average of those days, in calendar days. Next change = last OUT + that many days. Use / year = quantity taken ÷ time between the first and last OUT. Returns are subtracted; OUTs on the same day count once. Needs at least 2 OUTs.</div>
   <div class="life-ctl">
     <input id="life-q" placeholder="Search part, code or machine" oninput="renderLife()">
     <select id="life-group" onchange="renderLife()"><option value="machine">Part + machine</option><option value="part">Part only (all machines)</option></select>
     <select id="life-filter" onchange="renderLife()"><option value="data">With 2+ OUTs</option><option value="all">All parts used</option><option value="due">Next change overdue / in 14 days</option><option value="early">Failed early</option></select>
+    <select id="life-sort" onchange="renderLife()"><option value="next">Sort: next change</option><option value="mttf">Sort: MTTF shortest first</option><option value="mttf-desc">Sort: MTTF longest first</option></select>
     <button class="act" onclick="exportLife()" style="justify-content:center;padding:9px 12px">Export Excel</button>
   </div>
   <div id="life-summary" style="font-size:12px;color:var(--text3);margin-bottom:8px"></div>
@@ -4670,10 +4672,14 @@ function renderLife(){
   if(f==='due') rows=rows.filter(r=>r.status==='over'||r.status==='soon');
   if(f==='early') rows=rows.filter(r=>r.early);
   if(q){ const qk=typeof searchKey==='function'?searchKey(q):q; rows=rows.filter(r=>(r.partName+' '+r.code+' '+r.machine).toLowerCase().includes(q)||(qk&&typeof searchKey==='function'&&searchKey(r.code).includes(qk))); }
-  const rank={over:0,soon:1,ok:2,low:3};
-  rows.sort((a,b)=>(rank[a.status]-rank[b.status])||((a.daysLeft??1e9)-(b.daysLeft??1e9))||a.partName.localeCompare(b.partName));
+  // MTTF: mean days between replacements (exact mean, 1 decimal); also in calendar hours
+  rows.forEach(r=>{ const g=r.events.map(e=>e.gap).filter(x=>x!=null); if(g.length){ const m=g.reduce((a,b)=>a+b,0)/g.length; r.mttf=Math.round(m*10)/10; r.mttfH=Math.round(m*24).toLocaleString('en-MY'); } });
+  const rank={over:0,soon:1,ok:2,low:3}, srt=(document.getElementById('life-sort')||{}).value||'next';
+  if(srt==='mttf'||srt==='mttf-desc'){ const d=srt==='mttf'?1:-1; rows.sort((a,b)=>((a.mttf==null)-(b.mttf==null))||d*((a.mttf??0)-(b.mttf??0))||a.partName.localeCompare(b.partName)); }
+  else rows.sort((a,b)=>(rank[a.status]-rank[b.status])||((a.daysLeft??1e9)-(b.daysLeft??1e9))||a.partName.localeCompare(b.partName));
   lifeRows=rows;
-  document.getElementById('life-summary').textContent=`${total} part${byMachine?' + machine':''} group(s) with OUTs · ${withData} with 2+ OUTs · showing ${rows.length}`;
+  const mt=rows.filter(r=>r.mttf!=null);
+  document.getElementById('life-summary').textContent=`${total} part${byMachine?' + machine':''} group(s) with OUTs · ${withData} with 2+ OUTs (MTTF shown) · showing ${rows.length}`+(mt.length?` · shortest MTTF: ${mt.reduce((a,r)=>r.mttf<a.mttf?r:a).partName} (${mt.reduce((a,r)=>r.mttf<a.mttf?r:a).mttf} d)`:'');
   const el=document.getElementById('life-list');
   if(!rows.length){ el.innerHTML='<div class="empty" style="padding:24px 0">'+(total?'Nothing matches.':'No OUT transactions yet.')+'</div>'; return; }
   el.innerHTML=rows.slice(0,300).map((r,i)=>{
@@ -4686,7 +4692,7 @@ function renderLife(){
         <div style="display:flex;flex-direction:column;gap:4px;align-items:flex-end">${badge}${r.early?'<span class="life-badge lb-early">⚠ Failed early</span>':''}</div></div>
       <div class="life-stats">
         <span class="life-chip">OUTs <b>${r.outs}</b> (${r.qty} ${lifeEsc(r.unit)})</span>
-        ${r.avg!=null?`<span class="life-chip">Lasts <b>~${r.avg} days</b></span><span class="life-chip">Min ${r.min} · Max ${r.max} d</span>`:''}
+        ${r.avg!=null?`<span class="life-chip life-mttf" title="Mean time to failure: average days between replacements (${r.outs-1} interval${r.outs-1===1?'':'s'})">MTTF <b>${r.mttf} days</b> <span style="opacity:.7">(≈ ${lifeEsc(r.mttfH)} h)</span></span><span class="life-chip">Min ${r.min} · Max ${r.max} d</span><span class="life-chip">${r.outs-1} failure interval${r.outs-1===1?'':'s'}</span>`:''}
         ${r.perYear!=null?`<span class="life-chip">Uses <b>~${r.perYear} ${lifeEsc(r.unit)}/year</b></span>`:''}
         <span class="life-chip">Last OUT <b>${lifeFmt(r.last)}</b></span>
         ${r.next!=null?`<span class="life-chip">Next change ~<b>${lifeFmt(r.next)}</b></span>`:''}
@@ -4700,8 +4706,8 @@ function toggleLife(i){ const e=document.getElementById('life-h'+i); if(e) e.sty
 function exportLife(){
   if(typeof XLSX==='undefined'){ toast('Excel library not loaded yet, try again'); return; }
   const byMachine=document.getElementById('life-group').value==='machine';
-  const head=['Part','Code',...(byMachine?['Machine / Location']:[]),'OUTs','Qty out','Est. use / year','Avg days between OUTs','Min days','Max days','Last OUT','Next change','Days to next change','Status','Failed early'];
-  const rows=lifeRows.map(r=>[r.partName,r.code,...(byMachine?[r.machine||'(not recorded)']:[]),r.outs,r.qty,r.perYear??'',r.avg??'',r.min??'',r.max??'',lifeFmt(r.last),r.next!=null?lifeFmt(r.next):'',r.daysLeft??'',
+  const head=['Part','Code',...(byMachine?['Machine / Location']:[]),'OUTs','Qty out','Est. use / year','MTTF (days)','MTTF (hours, calendar)','Failure intervals','Min days','Max days','Last OUT','Next change','Days to next change','Status','Failed early'];
+  const rows=lifeRows.map(r=>[r.partName,r.code,...(byMachine?[r.machine||'(not recorded)']:[]),r.outs,r.qty,r.perYear??'',r.mttf??'',r.mttfH??'',r.avg!=null?r.outs-1:'',r.min??'',r.max??'',lifeFmt(r.last),r.next!=null?lifeFmt(r.next):'',r.daysLeft??'',
     r.avg==null?'Need more data':r.status==='over'?'Next change overdue':r.status==='soon'?'Next change soon':'OK',r.early?'YES':'']);
   const hist=[['Part','Code',...(byMachine?['Machine / Location']:[]),'OUT date','Qty','Days after previous','By']];
   lifeRows.forEach(r=>r.events.forEach(e=>hist.push([r.partName,r.code,...(byMachine?[r.machine||'(not recorded)']:[]),lifeFmt(e.date),e.qty,e.gap??'',e.by])));

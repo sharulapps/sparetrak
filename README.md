@@ -150,6 +150,7 @@ OUTs (average / min / max), **estimated use per year** (qty after the first OUT 
 OUT; OUTs on the same day count once; stocktake adjustments are ignored. Needs 2+ OUTs. Opening it
 loads the full transaction history once (it is cached after that). Export Excel included.
 Test: `npm run e2e:life`.
+- **MTTF** (mean time to failure) per part + machine = average calendar days between replacements (also shown in calendar hours), with the number of failure intervals. Sort by MTTF shortest / longest; Excel export has MTTF (days), MTTF (hours) and Failure intervals.
 
 ## Stock Valuation
 

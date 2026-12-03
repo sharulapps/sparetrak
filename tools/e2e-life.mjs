@@ -5,6 +5,7 @@ import { chromium } from 'playwright';
 import { spawn, execSync } from 'node:child_process';
 import { readFileSync, mkdirSync } from 'node:fs';
 import admin from 'firebase-admin';
+import XLSX from 'xlsx';
 
 mkdirSync('screenshots', { recursive: true });
 execSync('node seed.mjs', { stdio: 'inherit' });
@@ -101,6 +102,13 @@ try {
   check('Use per year: Line 1 4 pcs over 280 days = 5.2 / year; Line 3 2 over 275 = 2.7', l1 && l1.perYear === 5.2 && l3 && l3.perYear === 2.7, `${l1 && l1.perYear} / ${l3 && l3.perYear}`);
   check('Use per year shown on the card', /Uses ~5\.2 pcs\/year/.test(await p.textContent('#life-list')));
   check('Line 3: returned OUT not counted (280, 200, 5 days ago)', l3 && l3.outs === 3 && JSON.stringify(l3.gaps) === '[null,80,195]', JSON.stringify(l3));
+  // MTTF: Line 1 gaps 70,70,70,70 → 70 d (1,680 h); Line 3 gaps 80,195 → 137.5 d
+  const mt = await p.evaluate(() => lifeRows.map(r => ({ m: r.machine, mttf: r.mttf, h: r.mttfH })));
+  check('MTTF per part + machine (Line 1 70 d = 1,680 h, Line 3 137.5 d)', mt.some(r => /line 1/i.test(r.m) && r.mttf === 70 && r.h === '1,680') && mt.some(r => /line 3/i.test(r.m) && r.mttf === 137.5), JSON.stringify(mt));
+  check('MTTF shown on the card', /MTTF 70 days \(≈ 1,680 h\)/.test(await p.textContent('#life-list')) && /4 failure intervals/.test(await p.textContent('#life-list')));
+  await p.selectOption('#life-sort', 'mttf');
+  check('Sort by MTTF: shortest first (Line 1 before Line 3)', await p.evaluate(() => /line 1/i.test(lifeRows[0].machine) && /shortest MTTF/.test(document.getElementById('life-summary').textContent)));
+  await p.selectOption('#life-sort', 'next');
   check('Waterjet (one OUT) needs more data', (await p.evaluate(() => document.getElementById('life-filter').value = 'all') && true) && await p.evaluate(() => { renderLife(); return lifeRows.some(r => r.machine === 'Waterjet' && r.avg == null); }));
   await p.evaluate(() => { document.getElementById('life-filter').value = 'data'; renderLife(); });
   await p.click('#life-list .life-card >> nth=0');
@@ -114,7 +122,10 @@ try {
   check('Search filters by machine', await p.evaluate(() => lifeRows.length === 1 && /line 3/i.test(lifeRows[0].machine)));
   const dl = p.waitForEvent('download');
   await p.click('#m-life >> text=Export Excel');
-  check('Export Excel downloads the report', /Part_Lifespan/.test((await dl).suggestedFilename()));
+  const lf = await dl; const lfp = '.e2e-life.xlsx'; await lf.saveAs(lfp);
+  const lwb = XLSX.read(readFileSync(lfp)); execSync('rm -f ' + lfp);
+  const lhead = XLSX.utils.sheet_to_json(lwb.Sheets['Part Lifespan'], { header: 1 })[0] || [];
+  check('Export Excel downloads the report with MTTF columns', /Part_Lifespan/.test(lf.suggestedFilename()) && lhead.includes('MTTF (days)') && lhead.includes('MTTF (hours, calendar)') && lhead.includes('Failure intervals'), lhead.join(', '));
   // Budget: yearly use x unit cost
   await p.evaluate(() => closeM('m-life'));
   await p.click('#bud-open');
