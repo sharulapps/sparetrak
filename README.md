@@ -24,7 +24,7 @@ tools/test-migrate.mjs   migration rehearsal old project → new project (18 che
 tools/e2e-trial.mjs      free-trial sign-up + plan limits walkthrough (17 checks)
 tools/e2e-scale.mjs      cache/delta sync, atomic stock, alerts, batched import (25 checks)
 tools/e2e-life.mjs       Part Lifespan + Budget (20 checks)
-tools/e2e-pm.mjs         PM Schedule + VELOXA import (15 checks)
+tools/e2e-pm.mjs         PM Schedule + VELOXA import (19 checks)
 tools/e2e-modules.mjs    Stock Valuation, PDF, Suppliers, Audit Trail
 tools/e2e-v1-users.mjs   old app (../sparetrack): disable / enable a user (10 checks)
 tools/e2e-label.mjs      Scan Part Label: fake camera + real OCR, QR scanner unchanged (17 checks)
@@ -241,6 +241,9 @@ Regenerate (dates end today): `npm run demo-data`. Test: `npm run e2e:demo`.
 - PM date = last OUT on that machine + **85%** of the part's usual life there (70–100%, set per device).
 - Only part + machine pairs with **3+ OUTs** and a steady life (spread of the gaps ≤ 35% of the average)
   are scheduled; parts that fail at random are listed as "not predictable".
+- **Per part + machine / Per part (any machine)** (remembered per device): the second counts every OUT of the part,
+  with or without a machine, for history recorded before "Machine / Location used" was filled in. An empty schedule
+  says how many OUTs exist, how many have a machine, and offers the per-part view when it would show something.
 - **Show: next 7 / 14 / 30 / 60 / 90 / 180 days** (default 7, remembered per device; overdue always shown; the exports use the same period). Grouped Overdue / Next 7 days / 8–14 days / 15–30 days / After 30 days. Stock check: red
   "order now" when stock is below what is due within 30 days.
 - **Done → record OUT** opens the OUT form with the part, machine and "PM replacement" filled in; the next

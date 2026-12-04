@@ -4760,7 +4760,7 @@ document.getElementById('m-life').addEventListener('click',e=>{if(e.target===doc
     <span>PM Schedule</span>
     <button class="close" aria-label="Close" onclick="closeM('m-pm')"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
   </div>
-  <div style="font-size:12px;color:var(--text2);margin-bottom:10px">Change a part <b>before</b> it usually fails: PM date = last change on that machine + the chosen % of how long it usually lasts. Only parts with 3+ changes and a steady life are scheduled.</div>
+  <div style="font-size:12px;color:var(--text2);margin-bottom:10px">Change a part <b>before</b> it usually fails: PM date = last change on that machine + the chosen % of how long it usually lasts. Only parts with 3+ changes and a steady life are scheduled. No machine recorded yet? Choose <b>Per part (any machine)</b>.</div>
   <div class="pm-ctl">
     <select id="pm-pct" onchange="setPmPct(this.value)" title="When to change, as % of usual life">
       <option value="70">PM at 70% of usual life</option><option value="75">PM at 75% of usual life</option><option value="80">PM at 80% of usual life</option>
@@ -4770,6 +4770,7 @@ document.getElementById('m-life').addEventListener('click',e=>{if(e.target===doc
   </div>
   <div class="pm-ctl">
     <select id="pm-horizon" title="How far ahead to show and export (overdue jobs are always shown)" onchange="setPmDays(this.value)"><option value="7">Show: next 7 days</option><option value="14">Show: next 14 days</option><option value="30">Show: next 30 days</option><option value="60">Show: next 60 days</option><option value="90">Show: next 90 days</option><option value="180">Show: next 180 days</option></select>
+    <select id="pm-group" title="Count changes per machine, or per part on any machine" onchange="setPmGroup(this.value)"><option value="machine">Per part + machine</option><option value="part">Per part (any machine)</option></select>
     <button class="act" onclick="exportPm('veloxa')" style="justify-content:center;padding:9px 12px;flex:1 1 140px">Export for VELOXA (Gantt)</button>
     <button class="act" onclick="exportPm('excel')" style="justify-content:center;padding:9px 12px;flex:1 1 100px">Export Excel</button>
   </div>
@@ -4784,10 +4785,22 @@ function pmDays(){ try{ const v=Number(localStorage.getItem('st_pm_days')); retu
 function setPmDays(v){ try{ localStorage.setItem('st_pm_days',String(v)); }catch(e){} renderPm(); }
 function pmPct(){ try{ const v=Number(localStorage.getItem('st_pm_pct')); return v>=50&&v<=100?v:85; }catch(e){ return 85; } }
 function setPmPct(v){ try{ localStorage.setItem('st_pm_pct',String(v)); }catch(e){} renderPm(); }
+// 'machine': part + machine (default) · 'part': the part on any machine (for OUTs without a machine)
+function pmGroup(){ try{ return localStorage.getItem('st_pm_group')==='part'?'part':'machine'; }catch(e){ return 'machine'; } }
+function setPmGroup(v){ try{ localStorage.setItem('st_pm_group',v==='part'?'part':'machine'); }catch(e){} const g=document.getElementById('pm-group'); if(g) g.value=pmGroup(); renderPm(); }
+// Why the schedule is empty: counts of OUTs, OUTs with a machine and groups that have too few changes
+function pmStats(txns,today){
+  const outs=txns.filter(t=>t.type==='out'&&t.partId!=null&&t.user!=='Stocktake'&&Number(t.qty)>0);
+  const withM=outs.filter(t=>lifeMachineKey(t.machine)).length;
+  const byM=computeLifespan(txns,true,today).filter(r=>r.machine);
+  const byP=computeLifespan(txns,false,today);
+  return {outs:outs.length,withM,m12:byM.filter(r=>r.events.length<3).length,m3:byM.filter(r=>r.events.length>=3).length,p3:byP.filter(r=>r.events.length>=3).length};
+}
 // Schedule rows: part + machine with 3+ changes (pure apart from parts/transactions)
-function computePm(txns,today,pct){
+function computePm(txns,today,pct,mode){
   const pmap=new Map(parts.map(p=>[String(p.id),p]));
-  return computeLifespan(txns,true,today).filter(r=>r.machine&&r.events.length>=3&&r.avg>0).map(r=>{
+  const byMachine=(mode||pmGroup())!=='part';
+  return computeLifespan(txns,byMachine,today).filter(r=>(!byMachine||r.machine)&&r.events.length>=3&&r.avg>0).map(r=>{
     const gaps=r.events.slice(1).map(e=>e.gap);
     const mean=gaps.reduce((a,b)=>a+b,0)/gaps.length;
     const sd=Math.sqrt(gaps.reduce((a,b)=>a+(b-mean)*(b-mean),0)/gaps.length);
@@ -4797,7 +4810,7 @@ function computePm(txns,today,pct){
     const p=pmap.get(r.partId);
     return {...r,partName:p?p.name:r.partName,code:p?(p.code||''):'',unit:p?(p.unit||''):'',stock:p?Number(p.qty)||0:null,
       cv,predictable:cv<=PM_CV_MAX,interval,pmDate,daysTo:Math.round((pmDate-today)/LIFE_DAY),need:Math.max(1,Math.round(r.qty/r.events.length)),
-      ref:'ST-PM|'+r.partId+'|'+lifeMachineKey(r.machine)+'|'+new Date(r.last).toISOString().slice(0,10)};
+      machineLabel:byMachine?r.machine:'Any machine',ref:'ST-PM|'+r.partId+'|'+(byMachine?lifeMachineKey(r.machine):'*')+'|'+new Date(r.last).toISOString().slice(0,10)};
   });
 }
 let pmRows=[];
@@ -4805,6 +4818,7 @@ async function openPm(){
   document.getElementById('m-pm').classList.add('open');
   document.getElementById('pm-pct').value=String(pmPct());
   document.getElementById('pm-horizon').value=String(pmDays());
+  const pg=document.getElementById('pm-group'); if(pg) pg.value=pmGroup();
   document.getElementById('pm-list').innerHTML='<div class="empty" style="padding:24px 0">Loading...</div>';
   if(typeof ensureTxnFrom==='function'){ try{ await ensureTxnFrom(''); }catch(e){} }
   renderPm();
@@ -4813,10 +4827,11 @@ function pmBucket(d){ return d<0?'over':d<=7?'week':d<=14?'two':d<=30?'month':'l
 const PM_BUCKETS=[['over','Overdue'],['week','Next 7 days'],['two','8 – 14 days'],['month','15 – 30 days'],['later','After 30 days']];
 function renderPm(){
   const pct=pmPct(), today=lifeToday(), days=pmDays();
-  const all=computePm(typeof transactions!=='undefined'?transactions:[],today,pct);
+  const txAll=typeof transactions!=='undefined'?transactions:[], grp=pmGroup();
+  const all=computePm(txAll,today,pct,grp);
   const q=(document.getElementById('pm-q').value||'').trim().toLowerCase();
   let rows=all.filter(r=>r.predictable&&r.daysTo<=days);
-  if(q) rows=rows.filter(r=>(r.partName+' '+r.code+' '+r.machine).toLowerCase().includes(q)||(typeof searchKey==='function'&&searchKey(q)&&searchKey(r.code).includes(searchKey(q))));
+  if(q) rows=rows.filter(r=>(r.partName+' '+r.code+' '+r.machineLabel).toLowerCase().includes(q)||(typeof searchKey==='function'&&searchKey(q)&&searchKey(r.code).includes(searchKey(q))));
   rows.sort((a,b)=>a.pmDate-b.pmDate);
   // Stock check: everything due within 30 days for the same part
   const need30={};
@@ -4826,7 +4841,20 @@ function renderPm(){
   const notPred=all.filter(r=>!r.predictable);
   document.getElementById('pm-summary').textContent=`${rows.length} PM job(s): overdue + next ${days} days · PM at ${pct}% of usual life · ${notPred.length} part/machine(s) not predictable (life varies too much)`;
   const el=document.getElementById('pm-list');
-  if(!all.length){ el.innerHTML='<div class="empty" style="padding:24px 0">No schedule yet. A part needs 3+ OUTs on the same machine (fill in "Machine / Location used" on every OUT).</div>'; return; }
+  if(!all.length){
+    const st=pmStats(txAll,today);
+    let msg='No schedule yet. A part needs 3+ OUTs on different days'+(grp==='part'?'':' on the same machine')+'.';
+    let det='Found '+st.outs+' OUT(s) in total';
+    if(grp==='part') det+='; no part has been taken out on 3+ different days yet.';
+    else{
+      det+=', '+st.withM+' with a machine filled in. '+st.m12+' part + machine pair(s) have only 1–2 changes so far.';
+      if(st.p3) det+=' Ignoring the machine, '+st.p3+' part(s) already have 3+ changes.';
+    }
+    el.innerHTML='<div class="empty" style="padding:24px 0">'+msg+'<div style="font-size:12px;margin-top:8px">'+det+'</div>'+
+      (grp!=='part'&&st.p3?'<button class="act" style="margin:12px auto 0;justify-content:center" onclick="setPmGroup(\'part\')">Show per part (any machine)</button>':'')+
+      (grp!=='part'?'<div style="font-size:12px;margin-top:10px">Fill in "Machine / Location used" on every OUT, using the same name each time (e.g. always "Press P10").</div>':'')+'</div>';
+    return;
+  }
   const canOut=typeof can==='function'&&can('out');
   let html='';
   for(const [b,label] of PM_BUCKETS){
@@ -4836,7 +4864,7 @@ function renderPm(){
       const i=pmRows.indexOf(r);
       return `<div class="pm-item ${b==='over'?'over':b==='week'?'week':''}">
         <div class="pm-top"><div style="min-width:0"><div class="pm-name">${lifeEsc(r.partName)}</div>
-          <div class="pm-sub">${lifeEsc(r.code||'-')} · <b>${lifeEsc(r.machine)}</b></div></div>
+          <div class="pm-sub">${lifeEsc(r.code||'-')} · <b>${lifeEsc(r.machineLabel)}</b></div></div>
           <div class="pm-date">${lifeFmt(r.pmDate)}<small>${r.daysTo<0?(-r.daysTo)+' d late':r.daysTo===0?'today':'in '+r.daysTo+' d'}</small></div></div>
         <div class="pm-stats">
           <span class="pm-chip">Usually lasts <b>~${r.avg} d</b></span>
@@ -4850,7 +4878,7 @@ function renderPm(){
     html+='<div class="empty" style="padding:18px 0">Nothing due in the next '+days+' days.'+(later?' Next PM: '+lifeEsc(later.partName)+' on '+lifeFmt(later.pmDate)+' (in '+later.daysTo+' d) — choose a longer period to see it.':'')+'</div>'; }
   if(notPred.length) html+=`<div class="pm-sec"><span>Not predictable — not scheduled</span><span>${notPred.length}</span></div>
     <div style="font-size:12px;color:var(--text2);margin-bottom:6px">Their life varies too much (e.g. fuses, sensors that fail at random). Keep them in stock instead; see Part Lifespan.</div>`+
-    notPred.slice(0,30).map(r=>`<div class="pm-item" style="opacity:.75"><div class="pm-name" style="font-size:13px">${lifeEsc(r.partName)}</div><div class="pm-sub">${lifeEsc(r.code||'-')} · ${lifeEsc(r.machine)} · lasted ${r.min}–${r.max} days</div></div>`).join('');
+    notPred.slice(0,30).map(r=>`<div class="pm-item" style="opacity:.75"><div class="pm-name" style="font-size:13px">${lifeEsc(r.partName)}</div><div class="pm-sub">${lifeEsc(r.code||'-')} · ${lifeEsc(r.machineLabel)} · lasted ${r.min}–${r.max} days</div></div>`).join('');
   el.innerHTML=html;
 }
 // "Done": the normal OUT form, with the part and machine filled in
@@ -4877,7 +4905,7 @@ function exportPm(kind){
     const aoa=[['Task','Start Date','End Date','Category','Notes','Priority','Assignee','SpareTrack Ref']];
     rows.forEach(r=>{
       const when=r.daysTo<0?today:r.pmDate;
-      aoa.push(['PM: change '+r.partName+' — '+r.machine, pmDmy(when), pmDmy(when), 'Preventive Maintenance',
+      aoa.push(['PM: change '+r.partName+' — '+r.machineLabel, pmDmy(when), pmDmy(when), 'Preventive Maintenance',
         `${r.code?r.code+' · ':''}usually lasts ~${r.avg} days · last change ${lifeFmt(r.last)}${r.daysTo<0?' · was due '+lifeFmt(r.pmDate):''} · qty ${r.need} ${r.unit} · stock ${r.stock==null?'-':r.stock} (from SpareTrack)`,
         r.daysTo<=7?'High':'Medium', '', r.ref]);
     });
@@ -4889,7 +4917,7 @@ function exportPm(kind){
     return;
   }
   const aoa=[['PM date','Days','Part','Code','Machine / Location','Qty per change','Stock','Usually lasts (days)','Last change','PM at % of life']];
-  rows.forEach(r=>aoa.push([lifeFmt(r.pmDate),r.daysTo,r.partName,r.code,r.machine,r.need,r.stock??'',r.avg,lifeFmt(r.last),pct+'%']));
+  rows.forEach(r=>aoa.push([lifeFmt(r.pmDate),r.daysTo,r.partName,r.code,r.machineLabel,r.need,r.stock??'',r.avg,lifeFmt(r.last),pct+'%']));
   XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(aoa),'PM Schedule');
   XLSX.writeFile(wb,'SpareTrack_PM_Schedule_'+d+'.xlsx');
   toast('PM schedule exported ✓');
@@ -5614,7 +5642,7 @@ const PDF_REPORTS={
     const rows=computePm(typeof transactions!=='undefined'?transactions:[],today,pct).filter(r=>r.predictable&&r.daysTo<=days).sort((a,b)=>a.pmDate-b.pmDate);
     const doc=pdfDoc('PM Schedule','Overdue + next '+days+' days · PM at '+pct+'% of usual life');
     pdfTable(doc,{startY:46,head:[['PM date','When','Part','Code','Machine','Qty','Stock','Done (sign / date)']],
-      body:rows.length?rows.map(r=>[lifeFmt(r.pmDate),r.daysTo<0?(-r.daysTo)+' d late':r.daysTo===0?'today':'in '+r.daysTo+' d',pdfTxt(r.partName),pdfTxt(r.code),pdfTxt(r.machine),r.need,r.stock==null?'-':r.stock,'']):[['No PM jobs in this period','','','','','','','']],
+      body:rows.length?rows.map(r=>[lifeFmt(r.pmDate),r.daysTo<0?(-r.daysTo)+' d late':r.daysTo===0?'today':'in '+r.daysTo+' d',pdfTxt(r.partName),pdfTxt(r.code),pdfTxt(r.machineLabel),r.need,r.stock==null?'-':r.stock,'']):[['No PM jobs in this period','','','','','','','']],
       columnStyles:{5:{halign:'right'},6:{halign:'right'},7:{cellWidth:32}},
       didParseCell:d=>{ if(d.section==='body'&&d.column.index===1&&/late/.test(String(d.cell.raw))){ d.cell.styles.textColor=[185,28,28]; d.cell.styles.fontStyle='bold'; } }});
     pdfFinish(doc,'SpareTrack_PM_Schedule');

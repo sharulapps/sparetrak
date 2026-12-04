@@ -29,6 +29,8 @@ const hist = [
   [fuse, 'Line 1', [245, 185, 124, 64, 4]],        // gaps 60,61,60,60 -> PM at 85% = 51 d after the last
   [fitting, 'Press 2', [205, 145, 86, 40]],         // gaps 60,59,46: steady enough; last 40 ago -> PM 85%*55=47 -> in 7 d
   [bussman, 'Line 2', [300, 290, 150, 140, 20]],    // gaps 10,140,10,120 -> not predictable
+  [P('MAINTW00056'), '', [95, 65, 5]],              // every ~30 d but no machine recorded ...
+  [P('MAINTW00056'), 'Press 9', [35]],              // ... except once: only "Per part (any machine)" schedules it
 ];
 let n = 0;
 for (const [p, m, agos] of hist) for (const a of agos)
@@ -90,6 +92,17 @@ try {
   const due = new Date(Date.now() + 47 * 864e5);
   const dmy = String(due.getUTCDate()).padStart(2, '0') + '/' + String(due.getUTCMonth() + 1).padStart(2, '0') + '/' + due.getUTCFullYear();
   check('Task name, date (DD/MM/YYYY) and ref', fuseRow && /^PM: change .* — Line 1$/.test(fuseRow[0]) && fuseRow[1] === dmy && /^ST-PM\|/.test(fuseRow[7]), JSON.stringify(fuseRow));
+
+  // Per part (any machine): OUTs without a machine still give a schedule
+  check('Per part + machine: part with no machine recorded is not scheduled', await p.evaluate(() => !computePm(transactions, lifeToday(), 85, 'machine').some(r => r.code === 'MAINTW00056')));
+  const anyM = await p.evaluate(() => computePm(transactions, lifeToday(), 85, 'part').find(r => r.code === 'MAINTW00056'));
+  check('Per part (any machine): scheduled from all 4 OUTs, ~30 d life, machine shown as "Any machine"', anyM && anyM.events.length === 4 && anyM.avg === 30 && anyM.predictable && anyM.machineLabel === 'Any machine', JSON.stringify(anyM && { n: anyM.events.length, avg: anyM.avg, m: anyM.machineLabel }));
+  await p.selectOption('#pm-group', 'part'); await p.waitForTimeout(200);
+  check('Group choice shows the part in the list and is remembered', /Any machine/.test(await p.textContent('#pm-list')) && await p.evaluate(() => pmGroup()) === 'part');
+  await p.selectOption('#pm-group', 'machine'); await p.waitForTimeout(200);
+  // Empty schedule explains why and offers the per-part view
+  const empty = await p.evaluate(() => { const keep = transactions; transactions = keep.filter(t => !t.machine || t.machine === 'Press 9'); renderPm(); const txt = document.getElementById('pm-list').textContent; transactions = keep; renderPm(); return txt; });
+  check('Empty schedule: counts OUTs, OUTs with a machine and offers "Show per part"', /Found 4 OUT\(s\) in total, 1 with a machine/.test(empty) && /1 part\(s\) already have 3\+ changes/.test(empty) && /Show per part \(any machine\)/.test(empty), empty.slice(0, 300));
 
   // Done -> OUT form with part and machine filled in
   await p.waitForSelector('#pm-list .pm-done');
