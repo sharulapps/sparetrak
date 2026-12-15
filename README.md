@@ -18,13 +18,14 @@ firestore.rules          security rules — paste into Firebase Console → Fire
 migrate.mjs              copy MNSB data from the old project into this one
 MIGRATION.md             step-by-step setup + cutover guide (start here)
 seed.mjs                 demo data for local emulators
-tests/rules.test.mjs     41 security-rules tests
+tests/rules.test.mjs     48 security-rules tests
 tools/e2e.mjs            browser walkthrough on emulators (28 checks + screenshots)
 tools/test-migrate.mjs   migration rehearsal old project → new project (18 checks)
 tools/e2e-trial.mjs      free-trial sign-up + plan limits walkthrough (17 checks)
 tools/e2e-scale.mjs      cache/delta sync, atomic stock, alerts, batched import (25 checks)
 tools/e2e-life.mjs       Part Lifespan + Budget (20 checks)
 tools/e2e-pm.mjs         PM Schedule + VELOXA import (19 checks)
+tools/e2e-dedicated.mjs  company on its own Firebase project: set-up, company code, suspend (23 checks)
 tools/e2e-modules.mjs    Stock Valuation, PDF, Suppliers, Audit Trail
 tools/e2e-v1-users.mjs   old app (../sparetrack): disable / enable a user (10 checks)
 tools/e2e-label.mjs      Scan Part Label: fake camera + real OCR, QR scanner unchanged (17 checks)
@@ -38,6 +39,9 @@ screenshots/             output of the walkthroughs
 
 ```
 platformAdmins/{uid}              owner of the platform (set in Firebase console only)
+tenantDirectory/{tid}             { name, status, firebaseConfig }  companies on their own Firebase project
+                                  (shared project only; readable one code at a time without sign-in)
+setup/dedicated                   { open, owner }  only in a company's own project (see "Dedicated database")
 userTenants/{uid}                 { tenantId }  login lookup, create-only
 tenants/{tid}                     { name, status, plan, maxUsers, maxParts, userCount, settings:{ ntfyTopic } }
   members/{uid}                   { name, email, role, status }
@@ -165,6 +169,32 @@ stock, parts without a Unit Cost flagged, Excel export.
 Max Stock, supplier, cost, signature lines), Stock valuation, PM schedule, Spare part budget. Company name
 on the reports is set in the dialog (remembered per device). jsPDF 2.5.1 + autoTable 3.8.2 from cdnjs,
 loaded only when a report is made.
+
+## Dedicated database (company on its own Firebase project)
+
+For a customer who wants its data in a separate database. The app and the platform stay the same
+site; only the Firebase project changes. Data layout inside that project is the same (`tenants/{id}/…`).
+
+**Set up (once per customer, ~15 min)**
+1. Firebase console → new project (customer's or yours; Spark is fine). Add a **Web app**, copy its config.
+2. Authentication → Sign-in method → **Email/Password** on. Settings → **Authorized domains** → add `sparetrak.pages.dev` (and any custom domain).
+3. Firestore → create database → Rules → paste this repo's `firestore.rules` → Publish.
+4. Firestore → Start collection `setup` → document ID `dedicated` → field `open` (boolean) `true`.
+5. Platform Console → **+ New Company** → Database: **Dedicated** → paste the config (fills API key, auth domain,
+   project ID, storage bucket, sender ID, app ID) → your owner password for that project → first admin → Create.
+   The platform signs you in there (creating your owner login the first time), claims the project
+   (`setup/dedicated` → `open:false`, you become `platformAdmins` there), creates the company and its admin,
+   then registers it in the shared project (`tenants/{id}` with `db:'dedicated'`, and `tenantDirectory/{id}`).
+6. Give users the **login link** (`https://<site>/?company=<id>`, shown in the **Database** window) or the
+   company code: login page → "Enter company code". The device remembers it; "Change" goes back.
+
+**Afterwards**
+- The list shows "Own database · project-id". **Database** edits the config (checks the company exists in the new project first).
+- **Suspend / Activate** updates the directory (the app checks it at every start, locking users out) and the
+  company in its own project (so its rules block it too). It may ask for your owner password for that project.
+- **Delete** (after suspend) only removes it from the platform; its data stays in its own project.
+- Self sign-up (free trial) is refused in a dedicated project. Rule changes must be published there as well.
+- `firebaseConfig` values are not secret (same as `firebase-config.js`); access is controlled by each project's rules.
 
 ## Deleting a company (platform owner)
 

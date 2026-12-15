@@ -467,6 +467,9 @@ body {
 .plan-note { margin-left:auto; font-size:11.5px; opacity:.85 }
 #login-screen .trial-cta { text-align:center; margin-top:16px; font-size:12.5px; color:rgba(255,255,255,.5) }
 #login-screen .trial-cta button { background:none; border:none; color:#D9B86C; font-weight:700; cursor:pointer; font-family:inherit; font-size:12.5px; padding:0 2px }
+#co-banner { display:flex; align-items:center; gap:10px; margin:-4px 0 16px; padding:10px 12px; border-radius:10px; background:rgba(217,184,108,.08); border:1px solid rgba(217,184,108,.25); font-size:12px; color:rgba(255,255,255,.75); line-height:1.35 }
+#co-banner b { color:#fff; display:block; font-size:13px; overflow-wrap:anywhere }
+#co-banner button { margin-left:auto; flex-shrink:0; background:none; border:1px solid rgba(255,255,255,.2); border-radius:8px; color:rgba(255,255,255,.75); font:600 12px inherit; font-family:inherit; padding:6px 10px; cursor:pointer }
 .logo-tenant { font-size:11px; font-weight:700; color:var(--gold,#C9A24E); text-transform:uppercase; letter-spacing:.4px; margin-top:2px; max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 /* Duplicate check */
 .dup-btn {
@@ -886,6 +889,7 @@ async function sendPasswordReset(email){
   <div style="background:rgba(0,212,255,0.03);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);border-radius:20px;padding:24px 22px;border:1px solid rgba(0,212,255,0.09);position:relative;animation:fadeSlideUp .9s ease forwards">
     <div style="position:absolute;top:0;left:0;right:0;height:1px;background:linear-gradient(90deg,transparent,rgba(0,212,255,0.2),transparent);border-radius:20px 20px 0 0"></div>
     <div id="signin-panel">
+    <div id="co-banner" style="display:none"></div>
     <div style="font-size:10px;font-weight:700;color:rgba(0,212,255,0.3);margin-bottom:20px;text-transform:uppercase;letter-spacing:1.2px">Sign in to your account</div>
     <div class="fg"><label style="color:rgba(255,255,255,.4)">Email Address</label><input id="login-email" type="email" placeholder="name@company.com" autocomplete="email"></div>
     <div class="fg"><label style="color:rgba(255,255,255,.5)">Password</label><input id="login-pass" type="password" placeholder="••••••••" autocomplete="current-password"></div>
@@ -906,7 +910,18 @@ async function sendPasswordReset(email){
         <button onclick="hideForgotPassword()" style="padding:11px 14px;background:none;border:1px solid rgba(255,255,255,.1);border-radius:8px;color:rgba(255,255,255,.5);font-size:13px;cursor:pointer;font-family:inherit">Cancel</button>
       </div>
     </div>
-    <div class="trial-cta">New company? <button onclick="showSignup(true)">Start a free trial</button></div>
+    <div class="trial-cta" id="trial-cta">New company? <button onclick="showSignup(true)">Start a free trial</button></div>
+    <div class="trial-cta" id="co-cta">Company with its own database? <button onclick="showCompanyCode(true)">Enter company code</button></div>
+    <div id="co-panel" style="display:none;margin-top:14px;background:rgba(0,212,255,0.04);border-radius:12px;padding:16px;border:1px solid rgba(0,212,255,0.1)">
+      <div style="font-size:13px;font-weight:700;color:rgba(255,255,255,.8);margin-bottom:6px;text-transform:uppercase;letter-spacing:.5px">Company code</div>
+      <div style="font-size:12px;color:rgba(255,255,255,.55);margin-bottom:10px;line-height:1.45">For companies on their own database. Your administrator or SpareTrack support gives you the code.</div>
+      <input id="co-code" placeholder="e.g. acme" autocomplete="organization" autocapitalize="none" spellcheck="false" onkeydown="if(event.key==='Enter')useCompanyCode()">
+      <div id="co-err" style="font-size:12px;color:#FCA5A5;margin-bottom:10px;display:none"></div>
+      <div style="display:flex;gap:8px">
+        <button id="co-btn" onclick="useCompanyCode()" style="flex:1;padding:11px;background:rgba(0,212,255,0.1);border:1px solid rgba(0,212,255,0.2);border-radius:8px;color:#fff;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit">Continue</button>
+        <button onclick="showCompanyCode(false)" style="padding:11px 14px;background:none;border:1px solid rgba(255,255,255,.1);border-radius:8px;color:rgba(255,255,255,.5);font-size:13px;cursor:pointer;font-family:inherit">Cancel</button>
+      </div>
+    </div>
     </div>
     <div id="signup-panel" style="display:none">
       <div style="font-size:10px;font-weight:700;color:rgba(0,212,255,0.55);margin-bottom:6px;text-transform:uppercase;letter-spacing:1.2px">Free trial</div>
@@ -1647,8 +1662,103 @@ async function startTrial(){
   }
 }
 
+// ── DEDICATED DATABASE ─────────────────────────
+// A company on its own Firebase project: the login page asks for its company code once,
+// reads tenantDirectory/{code} from the shared project (no sign-in needed) and keeps
+// { code, name, config } on this device. From then on the app connects to that project.
+// The same check runs at every start, so a suspended company is locked out and a changed
+// config is picked up. Its data layout (tenants/{code}/...) is the same as the shared one.
+const ST_DED_KEY='st_dedicated';
+function stDedicated(){
+  try{ const d=JSON.parse(localStorage.getItem(ST_DED_KEY)||'null');
+    return d&&d.code&&d.config&&d.config.projectId&&d.config.apiKey?d:null; }catch(e){ return null; }
+}
+// The Firebase project this device uses (dedicated, else the shared one)
+function appFirebaseConfig(){ const d=stDedicated(); return d?d.config:ACTIVE_FIREBASE_CONFIG; }
+const DED_CFG_KEYS=['apiKey','authDomain','projectId','storageBucket','messagingSenderId','appId'];
+function dedCleanCfg(c){ const o={}; DED_CFG_KEYS.forEach(k=>{ if(c&&c[k]) o[k]=String(c[k]); }); return o; }
+// tenantDirectory/{code} from the shared project. null = no such code. Throws when offline.
+async function readCompanyDirectory(code){
+  const SDK='https://www.gstatic.com/firebasejs/10.7.1/';
+  const {initializeApp,deleteApp}=await import(SDK+'firebase-app.js');
+  const fsm=await import(SDK+'firebase-firestore.js');
+  const app=initializeApp(ACTIVE_FIREBASE_CONFIG,'dir_'+Date.now());
+  try{
+    const d=fsm.getFirestore(app);
+    if(USE_EMULATOR) fsm.connectFirestoreEmulator(d,'127.0.0.1',8080);
+    const snap=await Promise.race([fsm.getDoc(fsm.doc(d,'tenantDirectory',code)),
+      new Promise((_,rej)=>setTimeout(()=>rej(new Error('offline')),8000))]);
+    return snap.exists()?snap.data():null;
+  }finally{ deleteApp(app).catch(()=>{}); }
+}
+function dedBlockMsg(entry){
+  if(!entry) return 'This company code is no longer in use. Contact your administrator or SpareTrack support.';
+  if(entry.status!=='active') return 'Your company\'s SpareTrack access is suspended. Contact SpareTrack support.';
+  if(!entry.firebaseConfig||!entry.firebaseConfig.projectId||!entry.firebaseConfig.apiKey) return 'This company\'s database is not set up yet. Contact SpareTrack support.';
+  return '';
+}
+function showCompanyCode(on){
+  document.getElementById('co-panel').style.display=on?'block':'none';
+  document.getElementById('co-err').style.display='none';
+  if(on) setTimeout(()=>document.getElementById('co-code').focus(),50);
+}
+async function useCompanyCode(codeArg){
+  const inp=document.getElementById('co-code'), err=document.getElementById('co-err'), btn=document.getElementById('co-btn');
+  const code=String(codeArg||inp.value||'').trim().toLowerCase();
+  const fail=m=>{ err.textContent=m; err.style.display='block'; btn.disabled=false; btn.textContent='Continue'; document.getElementById('co-panel').style.display='block'; };
+  err.style.display='none';
+  if(!/^[a-z0-9][a-z0-9-]{1,30}$/.test(code)) return fail('Enter the company code (letters, numbers and dashes).');
+  btn.disabled=true; btn.textContent='Checking...';
+  let entry;
+  try{ entry=await readCompanyDirectory(code); }
+  catch(e){ return fail('Cannot reach SpareTrack. Check your connection and try again.'); }
+  if(!entry) return fail('Company code "'+code+'" not found.');
+  const m=dedBlockMsg(entry); if(m) return fail(m);
+  try{ localStorage.setItem(ST_DED_KEY,JSON.stringify({code,name:entry.name||code,config:dedCleanCfg(entry.firebaseConfig)})); }
+  catch(e){ return fail('This browser cannot save the company code (private mode?).'); }
+  try{ if(window._auth) await window._auth.signOut(window._auth.auth); }catch(e){}
+  location.reload();
+}
+async function leaveCompany(){
+  if(!confirm('Stop using this company\'s database on this device?\n\nYou can enter the company code again at any time.')) return;
+  try{ if(window._auth) await window._auth.signOut(window._auth.auth); }catch(e){}
+  try{ localStorage.removeItem(ST_DED_KEY); }catch(e){}
+  location.reload();
+}
+function dedRenderLogin(){
+  const d=stDedicated(), b=document.getElementById('co-banner');
+  if(!b) return;
+  b.style.display=d?'flex':'none';
+  if(d) b.innerHTML='<div style="min-width:0"><span>Company database</span><b>'+String(d.name||d.code).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')+'</b></div><button onclick="leaveCompany()">Change</button>';
+  ['trial-cta','co-cta'].forEach(id=>{ const e=document.getElementById(id); if(e) e.style.display=d?'none':''; });
+}
+// Started once at boot for a dedicated company; afterSignIn waits for it (briefly)
+let dedCheck=null;
+function startDedicatedCheck(){
+  const d=stDedicated(); if(!d) return;
+  dedCheck=readCompanyDirectory(d.code).then(entry=>{
+    const m=dedBlockMsg(entry); if(m) return m;
+    const cfg=dedCleanCfg(entry.firebaseConfig);
+    if(JSON.stringify(cfg)!==JSON.stringify(d.config)||(entry.name&&entry.name!==d.name)){
+      try{ localStorage.setItem(ST_DED_KEY,JSON.stringify({code:d.code,name:entry.name||d.code,config:cfg})); }catch(e){}
+      if(cfg.projectId!==d.config.projectId||cfg.apiKey!==d.config.apiKey){ location.reload(); return 'Reloading...'; }
+    }
+    return '';
+  }).catch(()=>'');   // offline: keep working with what this device has
+}
+async function dedicatedBlock(){
+  if(!dedCheck) return '';
+  return Promise.race([dedCheck,new Promise(r=>setTimeout(()=>r(''),5000))]);
+}
+
 async function initFirebase(){
   if(!FIREBASE_CONFIG) return;
+  dedRenderLogin();
+  // ?company=code in the link: switch this device to that company first
+  try{ const q=new URLSearchParams(location.search).get('company');
+    if(q){ history.replaceState(null,'',location.pathname+location.hash);
+      if(!stDedicated()||stDedicated().code!==q.trim().toLowerCase()){ showLogin(); document.getElementById('co-code').value=q; useCompanyCode(q); return; } } }catch(e){}
+  startDedicatedCheck();
   if(!USE_EMULATOR&&!FIREBASE_CONFIG_READY){
     showLogin(); showLoginError('Firebase is not set up yet. Fill in firebase-config.js with your Firebase project settings.');
     return;
@@ -1658,7 +1768,7 @@ async function initFirebase(){
     const {initializeApp,deleteApp}=await import(SDK+'firebase-app.js');
     const fsm=await import(SDK+'firebase-firestore.js');
     const am=await import(SDK+'firebase-auth.js');
-    const app=initializeApp(ACTIVE_FIREBASE_CONFIG);
+    const app=initializeApp(appFirebaseConfig());
     if(USE_EMULATOR){
       db=fsm.getFirestore(app);
       fsm.connectFirestoreEmulator(db,'127.0.0.1',8080);
@@ -1778,6 +1888,8 @@ async function afterSignIn(user){
 // Resolve which company the signed-in user belongs to. Throws a user-facing
 // message when the account is not linked, disabled, or the company is suspended.
 async function loadTenantContext(user){
+  const dedMsg=await dedicatedBlock();
+  if(dedMsg) throw new Error(dedMsg);
   const {getDoc,rootDoc,db}=window._fs;
   let map;
   try{ map=await getDoc(rootDoc(db,'userTenants',user.uid)); }catch(e){ map=null; }
@@ -3679,7 +3791,7 @@ async function createUser(){
   const A=window._auth; let sec=null;
   try{
     // A secondary Firebase app creates the account, so the admin stays signed in
-    sec=A.initializeApp(ACTIVE_FIREBASE_CONFIG,'sec_'+Date.now());
+    sec=A.initializeApp(appFirebaseConfig(),'sec_'+Date.now());
     const secAuth=A.getAuth(sec);
     if(USE_EMULATOR) A.connectAuthEmulator(secAuth,'http://127.0.0.1:9099',{disableWarnings:true});
     const cred=await A.createUserWithEmailAndPassword(secAuth,email,pass);

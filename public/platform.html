@@ -66,6 +66,10 @@ td{padding:12px 10px;border-bottom:1px solid var(--border);vertical-align:middle
 .sheet-title{font-size:18px;font-weight:700;letter-spacing:-.5px;padding-bottom:14px;border-bottom:1px solid #EEF1F6;margin-bottom:18px;display:flex;justify-content:space-between;align-items:center}
 .x{background:var(--bg2);border:none;border-radius:8px;padding:6px 10px;cursor:pointer;color:var(--text3);font-size:16px}
 .sub-btn{width:100%;margin-top:16px;padding:13px;border:none;border-radius:12px;background:linear-gradient(135deg,#0D1F3C,#1B3A6B);color:#fff;font:700 14px inherit;font-family:inherit;cursor:pointer;box-shadow:0 8px 20px rgba(10,22,40,.25)}
+.pill.db{background:#FFF7E6;color:#8A5A00;text-transform:none;letter-spacing:0}
+.fg textarea{width:100%;min-width:0;box-sizing:border-box;padding:10px 12px;border:1.5px solid #E2E8F1;border-radius:var(--radius);background:#F7F9FC;font:12px 'SF Mono','Fira Code',monospace;color:var(--text);resize:vertical;min-height:84px;outline:none}
+.steps{font-size:12px;color:var(--text2);line-height:1.55;background:var(--bg2);border:1px solid var(--border);border-radius:10px;padding:10px 12px 10px 30px;margin:0 0 12px}
+.steps code{font-size:11.5px;background:#fff;border:1px solid var(--border);border-radius:4px;padding:0 4px}
 .err{display:none;background:var(--red-bg);color:var(--red-t);padding:9px 12px;border-radius:8px;font-size:12.5px;margin-top:12px}
 #login{max-width:400px;margin:8vh auto 0;background:#fff;border-radius:22px;padding:28px;box-shadow:0 30px 80px rgba(0,0,0,.45)}
 #login h1{font-size:20px;letter-spacing:-.5px;margin-bottom:4px}
@@ -120,6 +124,20 @@ td{padding:12px 10px;border-bottom:1px solid var(--border);vertical-align:middle
       <div class="fg"><label>Plan</label><select id="c-plan"><option value="trial">Free trial (3 users, 10 parts)</option><option value="starter">Starter</option><option value="pro" selected>Pro</option><option value="business">Business</option></select></div>
       <div class="fg"><label>Max Users</label><input id="c-max" type="number" min="1" value="20"></div>
       <div class="fg"><label>ntfy Topic</label><input id="c-ntfy" placeholder="auto-generated"><div class="hint">Random by default, so other people cannot guess it.</div></div>
+      <div class="fg"><label>Database</label><select id="c-db" onchange="dbToggle()"><option value="shared">Shared (SpareTrack cloud)</option><option value="dedicated">Dedicated (company's own Firebase project)</option></select></div>
+    </div>
+    <div id="c-ded" style="display:none">
+      <div class="sec" style="margin-top:18px">Dedicated database</div>
+      <ol class="steps">
+        <li>Create a Firebase project for the company (Spark plan is fine). Add a <b>Web app</b> and copy its config.</li>
+        <li>Authentication → Sign-in method → enable <b>Email/Password</b>. Settings → Authorized domains → add this site's domain.</li>
+        <li>Firestore → create the database, publish SpareTrack's <code>firestore.rules</code>.</li>
+        <li>Firestore → Start collection <code>setup</code>, document ID <code>dedicated</code>, field <code>open</code> (boolean) = <code>true</code>.</li>
+      </ol>
+      <div id="c-cfg"></div>
+      <div class="grid" style="margin-top:12px">
+        <div class="fg" style="grid-column:1/-1"><label>Your owner password for this database *</label><input id="c-opass" type="password" autocomplete="new-password" placeholder="Min 6 characters"><div class="hint">Your platform email gets an owner login in the new project (created the first time). Keep this password; it is asked again when you suspend or edit the company.</div></div>
+      </div>
     </div>
     <div class="sec" style="margin-top:18px">First admin for this company</div>
     <div class="grid">
@@ -129,6 +147,26 @@ td{padding:12px 10px;border-bottom:1px solid var(--border);vertical-align:middle
     </div>
     <button class="sub-btn" id="c-btn" onclick="createTenant()">Create Company</button>
     <div class="err" id="c-err"></div>
+  </div>
+</div>
+
+<div class="overlay" id="m-db">
+  <div class="sheet">
+    <div class="sheet-title"><span id="db-title">Database</span><button class="x" onclick="closeM('m-db')">×</button></div>
+    <div class="hint" style="margin:-6px 0 12px">Changing these points the company's app to another Firebase project. Data is not copied; move it first if needed.</div>
+    <div id="db-cfg"></div>
+    <div class="fg" style="margin-top:12px"><label>Login link for the company's users</label><input id="db-link" readonly onclick="this.select()"><div class="hint">Opening this link once sets the company on that device. Or users tap "Enter company code" on the login page and type <b id="db-code"></b>.</div></div>
+    <button class="sub-btn" id="db-btn" onclick="saveDb()">Save</button>
+    <div class="err" id="db-err"></div>
+  </div>
+</div>
+
+<div class="overlay" id="m-opass">
+  <div class="sheet" style="max-width:420px">
+    <div class="sheet-title"><span>Owner sign-in</span><button class="x" onclick="opassDone(null)">×</button></div>
+    <p style="font-size:13px;color:var(--text2);margin-bottom:12px" id="op-msg"></p>
+    <div class="fg"><label>Your owner password for this database</label><input id="op-pass" type="password" autocomplete="current-password" onkeydown="if(event.key==='Enter')opassDone(this.value)"></div>
+    <button class="sub-btn" onclick="opassDone(document.getElementById('op-pass').value)">Sign in</button>
   </div>
 </div>
 
@@ -191,8 +229,15 @@ async function loadTenants(){
   const snap=await F.getDocs(F.collection(db,'tenants'));
   tenants=await Promise.all(snap.docs.map(async d=>{
     // The owner sees each company's user list but not its inventory (rules deny it)
+    const t={id:d.id,...d.data()};
+    if(t.db==='dedicated'){
+      // Its users live in its own project: count them only when the owner session there is open
+      const c=await dedEnsure(t,{ask:false}).catch(()=>null);
+      const m=c?await F.getDocs(F.collection(c.db,'tenants',d.id,'members')).catch(()=>null):null;
+      return {...t,users:m?m.size:null,activeUsers:m?m.docs.filter(x=>x.data().status==='active').length:null};
+    }
     const m=await F.getDocs(F.collection(db,'tenants',d.id,'members'));
-    return {id:d.id,...d.data(),users:m.size,activeUsers:m.docs.filter(x=>x.data().status==='active').length};
+    return {...t,users:m.size,activeUsers:m.docs.filter(x=>x.data().status==='active').length};
   }));
   tenants.sort((a,b)=>String(a.name).localeCompare(String(b.name)));
   render();
@@ -203,17 +248,17 @@ function render(){
     <div class="stat"><div class="slabel">Companies</div><div class="sval">${tenants.length}</div></div>
     <div class="stat"><div class="slabel">Active</div><div class="sval" style="color:var(--green)">${act}</div></div>
     <div class="stat"><div class="slabel">Suspended</div><div class="sval" style="color:var(--red)">${tenants.length-act}</div></div>
-    <div class="stat"><div class="slabel">Total Users</div><div class="sval">${tenants.reduce((a,t)=>a+t.users,0)}</div></div>`;
+    <div class="stat"><div class="slabel">Total Users</div><div class="sval">${tenants.reduce((a,t)=>a+(t.users||0),0)}</div></div>`;
   const rows=document.getElementById('rows');
   if(!tenants.length){rows.innerHTML='<tr><td colspan="6" class="empty">No companies yet. Click “New Company”.</td></tr>';return;}
   rows.innerHTML=tenants.map(t=>`<tr>
-    <td><div class="tname">${esc(t.name)}</div><div class="tid">${esc(t.id)}</div></td>
+    <td><div class="tname">${esc(t.name)}</div><div class="tid">${esc(t.id)}</div>${t.db==='dedicated'?`<div style="margin-top:4px"><span class="pill db" title="Own Firebase project">Own database · ${esc(t.projectId||'')}</span></div>`:''}</td>
     <td><span style="text-transform:capitalize">${t.plan==='trial'?'Free trial':esc(t.plan||'-')}</span>
       <div style="font-size:11px;color:var(--text3)">${Number(t.maxParts)?esc(t.maxParts)+' parts max':'Unlimited parts'}${t.createdBy&&t.createdBy!==auth.currentUser.uid?' · self sign-up':''}</div></td>
-    <td>${t.activeUsers}${t.users!==t.activeUsers?` <span style="color:var(--text3)">(+${t.users-t.activeUsers} disabled)</span>`:''} / ${esc(t.maxUsers||'-')}</td>
+    <td>${t.users==null?'<span style="color:var(--text3)" title="Open the company\'s Database to sign in there">–</span>':t.activeUsers}${t.users!=null&&t.users!==t.activeUsers?` <span style="color:var(--text3)">(+${t.users-t.activeUsers} disabled)</span>`:''} / ${esc(t.maxUsers||'-')}</td>
     <td><span class="pill ${t.status==='active'?'active':'suspended'}">${esc(t.status)}</span></td>
     <td style="color:var(--text3);font-size:12px">${t.createdAt?new Date(t.createdAt).toLocaleDateString('en-MY'):'-'}</td>
-    <td style="text-align:right;white-space:nowrap">${t.plan==='trial'?`<button class="btn ok" onclick="upgrade('${esc(t.id)}')">Upgrade</button> `:''}${t.status==='active'
+    <td style="text-align:right;white-space:nowrap">${t.db==='dedicated'?`<button class="btn" onclick="openDb('${esc(t.id)}')">Database</button> `:''}${t.plan==='trial'?`<button class="btn ok" onclick="upgrade('${esc(t.id)}')">Upgrade</button> `:''}${t.status==='active'
       ?`<button class="btn danger" onclick="setStatus('${esc(t.id)}','suspended')">Suspend</button>`
       :t.status==='deleting'?`<button class="btn danger" onclick="deleteTenant('${esc(t.id)}')">Continue delete</button>`
       :`<button class="btn ok" onclick="setStatus('${esc(t.id)}','active')">Activate</button> <button class="btn danger" onclick="deleteTenant('${esc(t.id)}')">Delete</button>`}</td>
@@ -222,15 +267,25 @@ function render(){
 async function upgrade(id){
   const t=tenants.find(x=>x.id===id);
   if(!confirm('Upgrade '+t.name+' to Pro?\n\nUsers: up to 20 · Parts: unlimited'))return;
-  await F.updateDoc(F.doc(db,'tenants',id),{plan:'pro',maxUsers:20,maxParts:0});
+  const patch={plan:'pro',maxUsers:20,maxParts:0};
+  if(t.db==='dedicated'){ const c=await dedEnsure(t).catch(e=>{alert(e.message);return null;}); if(!c) return; await F.updateDoc(F.doc(c.db,'tenants',id),patch); }
+  await F.updateDoc(F.doc(db,'tenants',id),patch);
   toast(t.name+' upgraded to Pro');
   loadTenants();
 }
 async function setStatus(id,status){
   const t=tenants.find(x=>x.id===id);
   if(status==='suspended'&&!confirm('Suspend '+t.name+'? All of its users lose access immediately. Data is kept.\n\nTo remove the company for good, suspend it first, then use Delete.'))return;
+  let note='';
+  if(t.db==='dedicated'){
+    // The directory blocks the app at once; the company's own tenant doc makes the rules block it too
+    await F.setDoc(F.doc(db,'tenantDirectory',id),{status,updatedAt:Date.now()},{merge:true});
+    const c=await dedEnsure(t).catch(e=>{ note=' (its own database not updated: '+e.message+')'; return null; });
+    if(c) await F.updateDoc(F.doc(c.db,'tenants',id),{status}).catch(e=>{ note=' (its own database not updated: '+(e.code||e.message)+')'; });
+    else if(!note) note=' (its own database not updated)';
+  }
   await F.updateDoc(F.doc(db,'tenants',id),{status});
-  toast(t.name+(status==='active'?' activated':' suspended'));
+  toast(t.name+(status==='active'?' activated':' suspended')+note);
   loadTenants();
 }
 
@@ -242,6 +297,15 @@ const TENANT_COLS=['parts','transactions','approvals','suppliers','stocktakes','
 async function deleteTenant(id){
   const t=tenants.find(x=>x.id===id); if(!t) return;
   if(t.status==='active'){ toast('Suspend the company first'); return; }
+  if(t.db==='dedicated'){
+    const typed=prompt('REMOVE '+t.name+' ('+t.id+') from the platform?\n\nIts users can no longer sign in to SpareTrack. Its data stays in its own Firebase project ('+(t.projectId||'')+'); delete that project in the Firebase console if it is no longer needed.\n\nType the company ID to confirm:');
+    if(typed==null) return;
+    if(typed.trim()!==t.id){ toast('Company ID does not match — nothing removed'); return; }
+    await F.deleteDoc(F.doc(db,'tenantDirectory',id));
+    await F.deleteDoc(F.doc(db,'tenants',id));
+    toast(t.name+' removed from the platform');
+    loadTenants(); return;
+  }
   const typed=prompt('DELETE '+t.name+' ('+t.id+') FOR GOOD?\n\nAll parts, transactions, requests, suppliers, audit trail and users of this company are removed. This cannot be undone. A backup file (JSON) is downloaded first.\n\nType the company ID to confirm:  '+t.id);
   if(typed==null) return;
   if(typed.trim()!==t.id){ toast('Company ID does not match — nothing deleted'); return; }
@@ -281,8 +345,178 @@ async function deleteTenant(id){
   loadTenants();
 }
 
+// ── DEDICATED DATABASE: a company on its own Firebase project ──
+// Shared project keeps: tenants/{id} {db:'dedicated', projectId, ...} for this list, and
+// tenantDirectory/{id} {name, status, firebaseConfig} that the app reads at login.
+// The company's own project keeps everything else, in the same layout (tenants/{id}/...).
+// The owner gets a login there; the first sign-in claims it (setup/dedicated, see rules).
+const CFG_KEYS=[['apiKey','API key'],['authDomain','Auth domain'],['projectId','Project ID'],['storageBucket','Storage bucket'],['messagingSenderId','Messaging sender ID'],['appId','App ID']];
+function cfgFieldsHtml(p,c){
+  return `<div class="fg" style="margin-bottom:10px"><label>Paste the Firebase config</label><textarea id="${p}-paste" placeholder="const firebaseConfig = { apiKey: &quot;...&quot;, authDomain: &quot;...&quot;, projectId: &quot;...&quot;, ... };" oninput="cfgPaste('${p}')"></textarea><div class="hint">Firebase console → Project settings → General → Your apps → Web app → Config. Fills the fields below.</div></div>
+  <div class="grid">${CFG_KEYS.map(([k,l])=>`<div class="fg"><label>${l}${['apiKey','authDomain','projectId','appId'].includes(k)?' *':''}</label><input id="${p}-cfg-${k}" value="${esc(c[k]||'')}" spellcheck="false" autocomplete="off"></div>`).join('')}</div>`;
+}
+function cfgPaste(p){
+  const txt=document.getElementById(p+'-paste').value;
+  const re=/["']?(\w+)["']?\s*:\s*["'`]([^"'`]*)["'`]/g; let m;
+  while((m=re.exec(txt))) if(CFG_KEYS.some(([k])=>k===m[1])) document.getElementById(p+'-cfg-'+m[1]).value=m[2].trim();
+}
+function cfgRead(p){
+  const c={}; CFG_KEYS.forEach(([k])=>{ const v=document.getElementById(p+'-cfg-'+k).value.trim(); if(v) c[k]=v; });
+  if(!c.apiKey||!c.authDomain||!c.projectId||!c.appId) throw new Error('Fill in the Firebase config: API key, Auth domain, Project ID and App ID.');
+  if(!/^[a-z0-9-]{4,40}$/.test(c.projectId)) throw new Error('Project ID looks wrong (lowercase letters, numbers, dashes).');
+  if(!USE_EMULATOR&&c.projectId===FIREBASE_CONFIG.projectId) throw new Error('That is the shared SpareTrack project. A dedicated database needs its own project.');
+  return c;
+}
+function dbToggle(){ document.getElementById('c-ded').style.display=document.getElementById('c-db').value==='dedicated'?'block':'none'; }
+function closeM(id){ document.getElementById(id).classList.remove('open'); }
+// The site root (not index.html: hosts that shorten .html links drop the ?company= part)
+function loginLink(id){ return location.origin+location.pathname.replace(/[^/]*$/,'')+'?company='+encodeURIComponent(id); }
+
+// One Firebase app per dedicated company, kept by name so the owner's sign-in there persists
+const dedApps={};
+async function dedConnect(id,cfg){
+  const key=JSON.stringify(cfg);
+  if(dedApps[id]&&dedApps[id].key===key) return dedApps[id];
+  if(dedApps[id]){ try{ await deleteApp(dedApps[id].app); }catch(_){} delete dedApps[id]; }
+  const app=initializeApp(cfg,'ded_'+id+'_'+cfg.projectId);
+  const d=F.getFirestore(app), au=A.getAuth(app);
+  if(USE_EMULATOR){ F.connectFirestoreEmulator(d,'127.0.0.1',8080); A.connectAuthEmulator(au,'http://127.0.0.1:9099',{disableWarnings:true}); }
+  await au.authStateReady();
+  return dedApps[id]={app,db:d,auth:au,key};
+}
+async function dedOwnerSignIn(c,pass){
+  const email=auth.currentUser.email;
+  try{ return (await A.signInWithEmailAndPassword(c.auth,email,pass)).user; }
+  catch(e){
+    if(e.code==='auth/wrong-password') throw new Error('Wrong owner password for this database.');
+    if(e.code==='auth/too-many-requests') throw new Error('Too many tries. Wait a few minutes and try again.');
+    if(!['auth/user-not-found','auth/invalid-credential','auth/invalid-login-credentials'].includes(e.code)) throw e;
+    try{ return (await A.createUserWithEmailAndPassword(c.auth,email,pass)).user; }
+    catch(e2){
+      if(e2.code==='auth/email-already-in-use') throw new Error('Wrong owner password for this database.');
+      if(e2.code==='auth/operation-not-allowed'||e2.code==='auth/configuration-not-found') throw new Error('Enable Email/Password sign-in in that project (Authentication → Sign-in method).');
+      throw e2;
+    }
+  }
+}
+let opassResolve=null;
+function askOwnerPassword(t,projectId){
+  document.getElementById('op-msg').textContent='Sign in to '+t.name+'\'s own database ('+(projectId||t.projectId||'')+') as '+auth.currentUser.email+'.';
+  document.getElementById('op-pass').value='';
+  document.getElementById('m-opass').classList.add('open');
+  setTimeout(()=>document.getElementById('op-pass').focus(),50);
+  return new Promise(r=>{ opassResolve=r; });
+}
+function opassDone(v){ closeM('m-opass'); const r=opassResolve; opassResolve=null; if(r) r(v||null); }
+// The owner session in the company's project; asks for the password when needed
+async function dedEnsure(t,{ask=true,pass=null,cfg=null}={}){
+  let c=cfg||t.firebaseConfig;
+  if(!c){ const dir=await F.getDoc(F.doc(db,'tenantDirectory',t.id)); c=dir.exists()?dir.data().firebaseConfig:null; t.firebaseConfig=c; }
+  if(!c) throw new Error('No database config for '+t.id);
+  const x=await dedConnect(t.id,c);
+  if(x.auth.currentUser&&x.auth.currentUser.email===auth.currentUser.email) return x;
+  if(!pass&&!ask) return null;
+  if(!pass) pass=await askOwnerPassword(t,c.projectId);
+  if(!pass) throw new Error('Owner sign-in cancelled');
+  await dedOwnerSignIn(x,pass);
+  return x;
+}
+// First sign-in on a fresh project: claim it (setup/dedicated -> closed, platformAdmins/{me})
+async function dedClaim(x,projectId){
+  const uid=x.auth.currentUser.uid;
+  const pa=await F.getDoc(F.doc(x.db,'platformAdmins',uid)).catch(()=>null);
+  if(pa&&pa.exists()) return;
+  const b=F.writeBatch(x.db);
+  b.update(F.doc(x.db,'setup','dedicated'),{open:false,owner:uid,claimedAt:Date.now()});
+  b.set(F.doc(x.db,'platformAdmins',uid),{email:auth.currentUser.email,claimedAt:Date.now()});
+  try{ await b.commit(); }
+  catch(e){ throw new Error('Cannot set up '+projectId+': publish SpareTrack\'s firestore.rules there and create Firestore doc setup/dedicated with field open = true (boolean). ('+(e.code||e.message)+')'); }
+}
+async function createDedicated({name,id,plan,maxUsers,aname,aemail,apass,ntfy}){
+  let cfg; try{ cfg=cfgRead('c'); }catch(e){ return showErr('c-err',e.message); }
+  const opass=document.getElementById('c-opass').value;
+  if(opass.length<6) return showErr('c-err','Owner password for the database: at least 6 characters.');
+  if((await F.getDoc(F.doc(db,'tenantDirectory',id)).catch(()=>null))?.exists()) return showErr('c-err','Company ID "'+id+'" is already taken.');
+  const btn=document.getElementById('c-btn'); btn.disabled=true;
+  const step=m=>{ btn.textContent=m; };
+  let sec=null;
+  try{
+    step('Signing in to '+cfg.projectId+'...');
+    const x=await dedEnsure({id,name,projectId:cfg.projectId},{pass:opass,cfg});
+    step('Claiming the database...');
+    await dedClaim(x,cfg.projectId);
+    const ex=await F.getDoc(F.doc(x.db,'tenants',id));
+    if(ex.exists()) throw new Error('Company "'+id+'" already exists in '+cfg.projectId+'.');
+    step('Creating the admin login...');
+    sec=initializeApp(cfg,'sec_'+Date.now());
+    const secAuth=A.getAuth(sec);
+    if(USE_EMULATOR) A.connectAuthEmulator(secAuth,'http://127.0.0.1:9099',{disableWarnings:true});
+    const cred=await A.createUserWithEmailAndPassword(secAuth,aemail,apass);
+    const uid=cred.user.uid; await A.signOut(secAuth);
+    step('Creating the company...');
+    const now=Date.now(), owner=x.auth.currentUser.uid;
+    const limits=plan==='trial'?{maxUsers:3,maxParts:10}:{maxUsers,maxParts:0};
+    const b=F.writeBatch(x.db);
+    b.set(F.doc(x.db,'tenants',id),{name,status:'active',plan,...limits,userCount:1,createdAt:now,createdBy:owner,settings:{ntfyTopic:ntfy}});
+    b.set(F.doc(x.db,'tenants',id,'members',uid),{name:aname,email:aemail,role:'admin',status:'active',createdAt:now,createdBy:owner});
+    b.set(F.doc(x.db,'userTenants',uid),{tenantId:id});
+    await b.commit();
+    // Register it on the platform last, so the app never sees a half set-up company
+    const b2=F.writeBatch(db);
+    b2.set(F.doc(db,'tenants',id),{name,status:'active',plan,...limits,userCount:1,createdAt:now,createdBy:auth.currentUser.uid,db:'dedicated',projectId:cfg.projectId,adminEmail:aemail});
+    b2.set(F.doc(db,'tenantDirectory',id),{name,status:'active',firebaseConfig:cfg,updatedAt:now});
+    await b2.commit();
+    closeCreate(); toast(name+' created on its own database ✓ — admin: '+aemail);
+    loadTenants();
+    setTimeout(()=>openDb(id),400);
+  }catch(e){
+    let msg=e.message||String(e);
+    if(e.code==='auth/email-already-in-use') msg='That admin email is already registered in '+cfg.projectId+'.';
+    if(e.code==='auth/api-key-not-valid.-please-pass-a-valid-api-key.'||/api-key/i.test(e.code||'')) msg='The API key is not valid for that project.';
+    showErr('c-err',msg);
+  }finally{
+    if(sec) try{await deleteApp(sec);}catch(_){}
+    btn.disabled=false; btn.textContent='Create Company';
+  }
+}
+let dbId=null;
+async function openDb(id){
+  const t=tenants.find(x=>x.id===id); if(!t) return;
+  dbId=id;
+  const dir=await F.getDoc(F.doc(db,'tenantDirectory',id)).catch(()=>null);
+  const c=dir&&dir.exists()?dir.data().firebaseConfig||{}:{};
+  document.getElementById('db-title').textContent='Database · '+t.name;
+  document.getElementById('db-cfg').innerHTML=cfgFieldsHtml('db',c);
+  document.getElementById('db-link').value=loginLink(id);
+  document.getElementById('db-code').textContent=id;
+  showErr('db-err','');
+  document.getElementById('m-db').classList.add('open');
+}
+async function saveDb(){
+  const t=tenants.find(x=>x.id===dbId); if(!t) return;
+  let cfg; try{ cfg=cfgRead('db'); }catch(e){ return showErr('db-err',e.message); }
+  const btn=document.getElementById('db-btn'); btn.disabled=true; btn.textContent='Saving...';
+  try{
+    // Check the owner can reach the company in that project before switching its users there
+    const x=await dedEnsure({...t,firebaseConfig:cfg},{cfg});
+    const ex=await F.getDoc(F.doc(x.db,'tenants',t.id)).catch(e=>{ throw new Error('Cannot read the company in '+cfg.projectId+' ('+(e.code||e.message)+').'); });
+    if(!ex.exists()) throw new Error('Company "'+t.id+'" does not exist in '+cfg.projectId+'. Set it up there first (or move its data).');
+    const b=F.writeBatch(db);
+    b.set(F.doc(db,'tenantDirectory',t.id),{name:t.name,status:t.status,firebaseConfig:cfg,updatedAt:Date.now()},{merge:true});
+    b.update(F.doc(db,'tenants',t.id),{projectId:cfg.projectId});
+    await b.commit();
+    t.firebaseConfig=cfg;
+    closeM('m-db'); toast('Database settings saved. Users\' apps pick them up at the next start.');
+    loadTenants();
+  }catch(e){ showErr('db-err',e.message||String(e)); }
+  finally{ btn.disabled=false; btn.textContent='Save'; }
+}
+document.getElementById('m-db').addEventListener('click',e=>{if(e.target.id==='m-db')closeM('m-db');});
+
 function openCreate(){
-  ['c-name','c-id','c-ntfy','c-aname','c-aemail','c-apass'].forEach(i=>{const e=document.getElementById(i);e.value='';delete e.dataset.touched;});
+  ['c-name','c-id','c-ntfy','c-aname','c-aemail','c-apass','c-opass'].forEach(i=>{const e=document.getElementById(i);e.value='';delete e.dataset.touched;});
+  document.getElementById('c-db').value='shared';
+  document.getElementById('c-cfg').innerHTML=cfgFieldsHtml('c',{}); dbToggle();
   showErr('c-err','');
   document.getElementById('m-create').classList.add('open');
 }
@@ -302,6 +536,7 @@ async function createTenant(){
   if(!/^[a-z0-9][a-z0-9-]{1,30}$/.test(id)) return showErr('c-err','Company ID: 2-31 lowercase letters, numbers or dashes.');
   if(apass.length<6) return showErr('c-err','Password must be at least 6 characters.');
   if(tenants.some(t=>t.id===id)) return showErr('c-err','Company ID "'+id+'" is already taken.');
+  if(v('c-db')==='dedicated') return createDedicated({name,id,plan,maxUsers,aname,aemail,apass,ntfy});
   const btn=document.getElementById('c-btn'); btn.disabled=true; btn.textContent='Creating...';
   let sec=null;
   try{

@@ -105,6 +105,8 @@ service cloud.firestore {
       let uid = request.auth.uid;
       let t = getAfter(tenantPath(tid)).data;
       return signedIn()
+        // not on a company's own (dedicated) database: only its owner sets companies up there
+        && !exists(/databases/$(db)/documents/setup/dedicated)
         && !exists(/databases/$(db)/documents/userTenants/$(uid))
         && !exists(tenantPath(tid))
         && t.keys().hasOnly(['name','status','plan','maxUsers','maxParts','userCount','createdAt','createdBy','settings'])
@@ -116,11 +118,45 @@ service cloud.firestore {
         && getAfter(/databases/$(db)/documents/tenants/$(tid)/members/$(uid)).data.role == 'admin';
     }
 
+    // ── Dedicated database (a company's own Firebase project) ──
+    // The project is opened for set-up by creating setup/dedicated { open: true } in the
+    // Firebase console. The first signed-in user (the platform owner, from platform.html)
+    // then claims it once: in one batch, setup/dedicated -> { open: false, owner: uid }
+    // and platformAdmins/{uid}. After that the owner creates the company as usual.
+    // The shared project never has setup/dedicated, so nobody can claim it.
+    function dedicatedPath() { return /databases/$(db)/documents/setup/dedicated; }
+    function isDedicatedClaim() {
+      let uid = request.auth.uid;
+      return signedIn()
+        && exists(dedicatedPath())
+        && get(dedicatedPath()).data.open == true
+        && getAfter(dedicatedPath()).data.open == false
+        && getAfter(dedicatedPath()).data.owner == uid
+        && existsAfter(/databases/$(db)/documents/platformAdmins/$(uid));
+    }
+    match /setup/{id} {
+      allow read: if isPlatformAdmin();
+      allow update: if id == 'dedicated' && isDedicatedClaim()
+        && request.resource.data.keys().hasOnly(['open','owner','claimedAt']);
+      allow create, delete: if false;
+    }
+
     // ── Platform owner ─────────────────────────────
-    // Written from the Firebase console only.
+    // Written from the Firebase console, or once by the dedicated-database claim above.
     match /platformAdmins/{uid} {
       allow read: if signedIn() && request.auth.uid == uid;
-      allow write: if false;
+      allow create: if uid == request.auth.uid && isDedicatedClaim();
+      allow update, delete: if false;
+    }
+
+    // ── Company directory (shared project only) ──────
+    // tenantDirectory/{tid}: for companies with their own Firebase project. The app reads it
+    // BEFORE sign-in (company code on the login page) to learn which project to connect to,
+    // and at every start to see if the company is suspended. Firebase web config values are
+    // not secret. Only one code at a time can be read; the list is for the owner only.
+    match /tenantDirectory/{tid} {
+      allow get: if true;
+      allow list, write: if isPlatformAdmin();
     }
 
     // ── uid -> tenant lookup used at login ─────────

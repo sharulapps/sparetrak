@@ -370,3 +370,46 @@ test('team stocktake: start, take categories (first come), count in own name whi
   await assertFails(setDoc(doc(as('mnsb-tech'), 'tenants/mnsb/stocktakes/s1/counts/p1'), C('mnsb-tech', 3)));
   await assertFails(setDoc(doc(as('mnsb-tech'), 'tenants/mnsb/stocktakes/s1/claims/E'), { cat: 'E', uid: 'mnsb-tech' }));
 });
+
+// ── Dedicated database: claim a fresh project once; company directory ──
+function claim(db, uid) {
+  const b = writeBatch(db);
+  b.update(doc(db, 'setup/dedicated'), { open: false, owner: uid, claimedAt: Date.now() });
+  b.set(doc(db, `platformAdmins/${uid}`), { name: 'Owner' });
+  return b.commit();
+}
+const openSetup = () => env.withSecurityRulesDisabled(c => setDoc(doc(c.firestore(), 'setup/dedicated'), { open: true }));
+
+test('shared project (no setup/dedicated): nobody can make themselves platform owner', async () => {
+  await assertFails(claim(as('stranger'), 'stranger'));
+  await assertFails(setDoc(doc(as('stranger'), 'platformAdmins/stranger'), { name: 'x' }));
+  await assertFails(setDoc(doc(as('stranger'), 'setup/dedicated'), { open: true }));
+});
+
+test('dedicated project: first user claims it once, then is the owner there', async () => {
+  await openSetup();
+  await assertFails(setDoc(doc(as('owner2'), 'platformAdmins/owner2'), { name: 'x' }));                 // not without the claim
+  await assertFails(updateDoc(doc(as('owner2'), 'setup/dedicated'), { open: false, owner: 'owner2' })); // not without platformAdmins
+  const o2 = as('owner2'), b = writeBatch(o2);                                                            // not for someone else
+  b.update(doc(o2, 'setup/dedicated'), { open: false, owner: 'other' });
+  b.set(doc(o2, 'platformAdmins/other'), { name: 'x' });
+  await assertFails(b.commit());
+  await assertSucceeds(claim(as('owner2'), 'owner2'));
+  await assertFails(trialSignup(as('walkin'), 'walkin', 'walkin-co'));                                    // no self sign-up there
+  await assertSucceeds(setDoc(doc(as('owner2'), 'tenants/dedi'), { name: 'Dedi', status: 'active', plan: 'pro', maxUsers: 50, maxParts: 0, userCount: 0 }));
+  await assertFails(claim(as('late'), 'late'));                                                           // only once
+  await assertFails(updateDoc(doc(as('late'), 'setup/dedicated'), { open: true }));
+  await assertFails(getDoc(doc(as('late'), 'setup/dedicated')));
+  await assertSucceeds(getDoc(doc(as('owner2'), 'setup/dedicated')));
+});
+
+test('company directory: anyone may read one code; only the owner lists or writes', async () => {
+  await env.withSecurityRulesDisabled(c => setDoc(doc(c.firestore(), 'tenantDirectory/dedi'), { name: 'Dedi', status: 'active', firebaseConfig: { projectId: 'x' } }));
+  await assertSucceeds(getDoc(doc(env.unauthenticatedContext().firestore(), 'tenantDirectory/dedi')));
+  await assertFails(getDocs(collection(env.unauthenticatedContext().firestore(), 'tenantDirectory')));
+  await assertFails(getDocs(collection(as('mnsb-admin'), 'tenantDirectory')));
+  await assertFails(setDoc(doc(as('mnsb-admin'), 'tenantDirectory/evil'), { name: 'x' }));
+  await assertFails(updateDoc(doc(as('mnsb-admin'), 'tenantDirectory/dedi'), { status: 'active' }));
+  await assertSucceeds(getDocs(collection(as('owner'), 'tenantDirectory')));
+  await assertSucceeds(setDoc(doc(as('owner'), 'tenantDirectory/dedi'), { status: 'suspended' }, { merge: true }));
+});
