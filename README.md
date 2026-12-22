@@ -18,7 +18,7 @@ firestore.rules          security rules — paste into Firebase Console → Fire
 migrate.mjs              copy MNSB data from the old project into this one
 MIGRATION.md             step-by-step setup + cutover guide (start here)
 seed.mjs                 demo data for local emulators
-tests/rules.test.mjs     51 security-rules tests
+tests/rules.test.mjs     52 security-rules tests
 tools/e2e.mjs            browser walkthrough on emulators (28 checks + screenshots)
 tools/test-migrate.mjs   migration rehearsal old project → new project (18 checks)
 tools/e2e-trial.mjs      free-trial sign-up + plan limits walkthrough (17 checks)
@@ -27,6 +27,7 @@ tools/e2e-life.mjs       Part Lifespan + Budget (20 checks)
 tools/e2e-pm.mjs         PM Schedule + VELOXA import (19 checks)
 tools/e2e-dedicated.mjs  company on its own Firebase project: set-up, company code, suspend (23 checks)
 tools/e2e-departments.mjs departments in one company: separate data, admin sees all (17 checks)
+tools/e2e-tools.mjs      tools register: take out / return, who has what, history (14 checks)
 tools/gen-dept-rules.py  writes the per-department rules into firestore.rules (edit its template)
 tools/e2e-modules.mjs    Stock Valuation, PDF, Suppliers, Audit Trail
 tools/e2e-v1-users.mjs   old app (../sparetrack): disable / enable a user (10 checks)
@@ -51,6 +52,8 @@ tenants/{tid}                     { name, status, plan, maxUsers, maxParts, user
   transactions/{id}               { partId, type, qty, date, createdAt, updatedAt }
   approvals/{id}                  { …, status, createdAt, updatedAt }
   deletions/{col}~{docId}         { col, docId, deletedAt }  tells other devices a doc was deleted
+  tools/{id}                      { name, code, cat, loc, notes, status in|out, holder, outAt, dueAt, outNote }
+  toolLog/{id}                    { toolId, toolName, action out|in, person, condition, note, byUid, byName, at }
   depts/{did}/…                   another department's parts, transactions, approvals, suppliers,
                                   stocktakes, auditLog, deletions (same layout as above)
 ```
@@ -174,6 +177,18 @@ stock, parts without a Unit Cost flagged, Excel export.
 Max Stock, supplier, cost, signature lines), Stock valuation, PM schedule, Spare part budget. Company name
 on the reports is set in the dialog (remembered per device). jsPDF 2.5.1 + autoTable 3.8.2 from cdnjs,
 loaded only when a report is made.
+
+## Tools register
+
+**Tools** in the menu: who took which tool and when it came back. Tools are not stock (no quantity,
+no value) and do not appear in Inventory, reports or valuation.
+- Admin / manager / engineer add tools (one by one or from the Excel template), edit and delete them.
+- Anyone in the department taps **Take out** (taken by, expected return, purpose) and **Return**
+  (returned by, condition: Good / Damaged / Needs calibration / Incomplete, note).
+- A tool that is out cannot be taken again until it is returned (the rules refuse it).
+- Filters: Available, Out, Overdue (past the expected return). History per tool and for all tools;
+  the log cannot be edited or deleted. Export Excel: current status + history.
+- Per department, like the rest of the data.
 
 ## Departments (one company, separate data)
 

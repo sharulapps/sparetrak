@@ -25,6 +25,7 @@
     "e2e:stocktake": "firebase emulators:exec --only firestore,auth --project demo-sparetrack \"node tools/e2e-stocktake.mjs\"",
     "e2e:team-stocktake": "firebase emulators:exec --only firestore,auth --project demo-sparetrack \"node tools/e2e-team-stocktake.mjs\"",
     "e2e:dedicated": "firebase emulators:exec --only firestore,auth --project demo-sparetrack \"node tools/e2e-dedicated.mjs\"",
+    "e2e:tools": "firebase emulators:exec --only firestore,auth --project demo-sparetrack \"node tools/e2e-tools.mjs\"",
     "e2e:departments": "firebase emulators:exec --only firestore,auth --project demo-sparetrack \"node tools/e2e-departments.mjs\"",
     "e2e:return": "firebase emulators:exec --only firestore,auth --project demo-sparetrack \"node tools/e2e-return.mjs\""
   },

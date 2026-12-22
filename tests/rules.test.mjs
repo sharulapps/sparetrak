@@ -472,3 +472,28 @@ test('departments: a manager adds and edits users of their own department only',
   await assertSucceeds(updateDoc(doc(as('mnsb-admin'), 'tenants/mnsb'), { depts: { main: { name: 'Maintenance' }, store: { name: 'Store' } } }));
   await assertFails(updateDoc(doc(as('mnsb-mgr'), 'tenants/mnsb'), { depts: { main: { name: 'X' } } }));
 });
+test('tools register: editors keep the list, anyone in the department checks out and returns', async () => {
+  await seedStore();
+  const T = 'tenants/mnsb/tools/t1';
+  await assertSucceeds(setDoc(doc(as('mnsb-mgr'), T), { name: 'Torque wrench 3/8', status: 'in' }));
+  await assertFails(setDoc(doc(as('mnsb-tech'), 'tenants/mnsb/tools/t2'), { name: 'x', status: 'in' }));        // technician cannot add
+  await assertFails(setDoc(doc(as('mnsb-mgr'), 'tenants/mnsb/tools/t3'), { name: 'x', status: 'out' }));        // must start in
+  // technician checks it out with a log entry in their own name
+  const tech = as('mnsb-tech'), b = writeBatch(tech);
+  b.update(doc(tech, T), { status: 'out', holder: 'Hafiz', holderUid: 'mnsb-tech', outAt: 1, outBy: 'Hafiz' });
+  b.set(doc(tech, 'tenants/mnsb/toolLog/l1'), { toolId: 't1', action: 'out', byUid: 'mnsb-tech', ts: serverTimestamp(), at: 1, person: 'Hafiz' });
+  await assertSucceeds(b.commit());
+  // already out: nobody can take it again; technician cannot rename it
+  await assertFails(updateDoc(doc(as('mnsb-mgr'), T), { status: 'out', holder: 'Aiman' }));
+  await assertFails(updateDoc(doc(tech, T), { name: 'Mine now' }));
+  await assertFails(addDoc(collection(tech, 'tenants/mnsb/toolLog'), { toolId: 't1', action: 'in', byUid: 'someone-else', ts: serverTimestamp() }));
+  await assertSucceeds(updateDoc(doc(tech, T), { status: 'in', holder: '', lastInAt: 2, lastInBy: 'Hafiz' }));
+  await assertFails(updateDoc(doc(tech, 'tenants/mnsb/toolLog/l1'), { person: 'x' }));                         // log is permanent
+  await assertSucceeds(updateDoc(doc(as('mnsb-mgr'), T), { name: 'Torque wrench 3/8 (20-100 Nm)' }));
+  // other departments cannot see or move it
+  await assertFails(getDoc(doc(as('store-tech'), T)));
+  await assertFails(updateDoc(doc(as('store-tech'), T), { status: 'out', holder: 'x' }));
+  await assertSucceeds(setDoc(doc(as('store-mgr'), 'tenants/mnsb/depts/store/tools/s1'), { name: 'Pallet jack', status: 'in' }));
+  await assertFails(deleteDoc(doc(tech, T)));
+  await assertSucceeds(deleteDoc(doc(as('mnsb-mgr'), T)));
+});

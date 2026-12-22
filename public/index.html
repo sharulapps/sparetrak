@@ -7013,3 +7013,279 @@ document.getElementById('m-dept').addEventListener('click',e=>{ if(e.target.id==
   addNav(); setInterval(addNav,3000);
 })();
 </script>
+
+<!-- ═══ TOOLS REGISTER: who took which tool and when it came back (not stock, no value) ═══ -->
+<style>
+#m-tool .sheet{max-width:920px;max-height:94vh}
+#m-tool .tl-ctl{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;align-items:center}
+#m-tool .tl-ctl input{flex:1 1 200px;min-width:0;box-sizing:border-box;padding:9px 11px;border:1px solid var(--border);border-radius:10px;background:var(--bg);color:var(--text);font:inherit;font-size:14px}
+#m-tool .tl-ctl .act{padding:9px 12px;justify-content:center}
+#m-tool .tl-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+#m-tool .tl-tab{padding:6px 12px;border-radius:20px;border:1px solid var(--border);background:var(--bg);color:var(--text2);font:inherit;font-size:12.5px;font-weight:600;cursor:pointer}
+#m-tool .tl-tab.on{background:var(--blue);border-color:var(--blue);color:#fff}
+#m-tool .tl-card{display:flex;align-items:center;gap:10px;padding:11px 12px;border:1px solid var(--border);border-radius:12px;margin-bottom:8px;background:var(--bg)}
+#m-tool .tl-card .tl-main{flex:1;min-width:0;cursor:pointer}
+#m-tool .tl-name{font-weight:700;font-size:14px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#m-tool .tl-sub{font-size:12px;color:var(--text3);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#m-tool .tl-st{font-size:11.5px;font-weight:700;padding:3px 9px;border-radius:20px;white-space:nowrap}
+#m-tool .tl-st.in{background:#ECFDF5;color:#047857} #m-tool .tl-st.out{background:#EFF6FF;color:#1D4ED8} #m-tool .tl-st.late{background:#FEF2F2;color:#B91C1C}
+#m-tool .tl-card .act{padding:7px 12px;flex-shrink:0}
+#m-tool .tl-who{font-size:12.5px;color:var(--text2);margin-top:3px}
+#m-tool .tl-who b{color:var(--text)}
+#m-tool .tl-form .fg{margin-bottom:10px}
+#m-tool .tl-form input,#m-tool .tl-form select,#m-tool .tl-form textarea{width:100%;min-width:0;box-sizing:border-box}
+#m-tool .tl-tbl{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:6px}
+#m-tool .tl-tbl th{text-align:left;padding:7px 8px;background:var(--bg2);color:var(--text2);font-weight:700}
+#m-tool .tl-tbl td{padding:7px 8px;border-bottom:1px solid var(--border);vertical-align:top}
+#m-tool .tl-sec{font-size:11px;font-weight:800;letter-spacing:.6px;text-transform:uppercase;color:var(--text3);margin:16px 0 6px}
+#m-tool .tl-note{font-size:12.5px;color:var(--text2);line-height:1.5;margin-bottom:10px}
+</style>
+<div class="overlay" id="m-tool">
+<div class="sheet" style="padding-bottom:24px">
+  <div class="sheet-title">
+    <span id="tl-title">Tools Register</span>
+    <button class="close" aria-label="Close" onclick="toolClose()"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+  </div>
+  <div id="tl-body"></div>
+</div>
+</div>
+<datalist id="tl-people"></datalist>
+<input type="file" id="tl-file" accept=".xlsx,.xls,.csv" style="display:none" onchange="toolImport(this.files[0]);this.value=''">
+<script>
+let tools=[], toolUnsub=null, toolFilter='all', toolView='list', toolPeople=[];
+const TOOL_EDIT_ROLES=['admin','manager','engineer'];
+function toolCanEdit(){ return !!(typeof currentUser!=='undefined'&&currentUser&&TOOL_EDIT_ROLES.includes(currentUser.role)); }
+function toolEsc(v){ return String(v==null?'':v).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'); }
+function toolMe(){ return (currentUser&&(currentUser.name||currentUser.email))||''; }
+function toolDT(ms){ return ms?new Date(ms).toLocaleString('en-GB',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}):''; }
+function toolD(ms){ return ms?new Date(ms).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}):''; }
+function toolLate(t){ return t.status==='out'&&t.dueAt&&Date.now()>t.dueAt; }
+function toolDays(ms){ const d=Math.floor((Date.now()-ms)/864e5); return d<=0?'today':d===1?'1 day':d+' days'; }
+async function openTools(){
+  document.getElementById('m-tool').classList.add('open');
+  toolView='list';
+  document.getElementById('tl-body').innerHTML='<div class="empty" style="padding:24px 0">Loading...</div>';
+  const F=window._fs;
+  if(toolUnsub) toolUnsub();
+  toolUnsub=F.onSnapshot(F.collection(F.db,'tools'),s=>{
+    tools=s.docs.map(d=>({...d.data(),id:d.id})).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+    if(toolView==='list') toolList();
+  },e=>{ document.getElementById('tl-body').innerHTML='<div class="empty" style="padding:24px 0">Could not load tools: '+toolEsc(e.code||e.message)+(/permission/i.test(e.code||e.message)?'<br><br>The database rules do not include the tools register yet. The system owner must publish the latest firestore.rules.':'')+'</div>'; });
+  // People in this department, for "Taken by"
+  try{
+    const s=await F.getDocs(F.collection(F.db,'users'));
+    toolPeople=s.docs.map(d=>({uid:d.id,...d.data()})).filter(u=>(u.dept||'main')===DEPT&&u.status!=='disabled').map(u=>({uid:u.uid,name:u.name||u.email}));
+    document.getElementById('tl-people').innerHTML=toolPeople.map(p=>`<option value="${toolEsc(p.name)}">`).join('');
+  }catch(e){}
+}
+function toolClose(){ closeM('m-tool'); if(toolUnsub){ toolUnsub(); toolUnsub=null; } }
+function toolList(){
+  toolView='list';
+  document.getElementById('tl-title').textContent='Tools Register';
+  const qEl=document.getElementById('tl-q'), qv=qEl?qEl.value:'', q=qv.toLowerCase().trim();
+  const out=tools.filter(t=>t.status==='out'), late=tools.filter(toolLate);
+  const list=tools.filter(t=>(toolFilter==='all'||(toolFilter==='in'&&t.status!=='out')||(toolFilter==='out'&&t.status==='out')||(toolFilter==='late'&&toolLate(t)))
+    &&(!q||[t.name,t.code,t.cat,t.loc,t.holder].join(' ').toLowerCase().includes(q)));
+  const ed=toolCanEdit();
+  document.getElementById('tl-body').innerHTML=`
+    <div class="tl-note">Who took which tool and when it came back. Tools are not stock: no quantity, no value.</div>
+    <div class="tl-ctl">
+      <input id="tl-q" placeholder="Search tool, code, location or person" value="${toolEsc(qv)}" oninput="toolList();const e=document.getElementById('tl-q');e.focus();e.setSelectionRange(e.value.length,e.value.length)">
+      ${ed?`<button class="act" onclick="toolForm()">+ Add tool</button><button class="act" onclick="toolTemplate()">Excel template</button><button class="act" onclick="document.getElementById('tl-file').click()">Import Excel</button>`:''}
+      <button class="act" onclick="toolExport()">Export Excel</button>
+    </div>
+    <div class="tl-tabs">
+      ${[['all','All',tools.length],['in','Available',tools.length-out.length],['out','Out',out.length],['late','Overdue',late.length]].map(([k,l,n])=>`<button class="tl-tab ${toolFilter===k?'on':''}" onclick="toolFilter='${k}';toolList()">${l} (${n})</button>`).join('')}
+      <button class="tl-tab" onclick="toolHistory()">History</button>
+    </div>
+    ${!tools.length?`<div class="empty" style="padding:20px 0">No tools yet.${ed?' Tap "+ Add tool", or fill the Excel template and Import Excel.':' Ask your admin, manager or engineer to add them.'}</div>`:
+      !list.length?'<div class="empty" style="padding:20px 0">Nothing matches.</div>':
+      list.map(t=>{ const lt=toolLate(t); return `<div class="tl-card">
+        <div class="tl-main" onclick="toolDetail('${t.id}')">
+          <div class="tl-name">${toolEsc(t.name)}</div>
+          <div class="tl-sub">${[t.code,t.cat,t.loc].filter(Boolean).map(toolEsc).join(' · ')||'&nbsp;'}</div>
+          ${t.status==='out'?`<div class="tl-who">With <b>${toolEsc(t.holder)}</b> · since ${toolD(t.outAt)} (${toolDays(t.outAt)})${t.dueAt?' · due '+toolD(t.dueAt):''}</div>`:''}
+        </div>
+        <span class="tl-st ${lt?'late':t.status==='out'?'out':'in'}">${lt?'Overdue':t.status==='out'?'Out':'Available'}</span>
+        ${t.status==='out'?`<button class="act" onclick="toolReturnForm('${t.id}')">Return</button>`:`<button class="act" onclick="toolOutForm('${t.id}')">Take out</button>`}
+      </div>`; }).join('')}`;
+}
+function toolBack(){ toolList(); }
+function toolOutForm(id){
+  const t=tools.find(x=>x.id===id); if(!t) return;
+  toolView='form';
+  document.getElementById('tl-title').textContent='Take out: '+t.name;
+  document.getElementById('tl-body').innerHTML=`<div class="tl-form">
+    <div class="fg"><label>Taken by</label><input id="tl-person" list="tl-people" value="${toolEsc(toolMe())}" autocomplete="off" placeholder="Name"></div>
+    <div class="fg"><label>Expected return (optional)</label><input id="tl-due" type="date"></div>
+    <div class="fg"><label>Purpose / machine (optional)</label><input id="tl-note" maxlength="200" placeholder="e.g. PM on Press 3"></div>
+    <div style="display:flex;gap:8px"><button class="act" onclick="toolBack()" style="flex:1;justify-content:center">Cancel</button><button class="sub-btn" id="tl-save" onclick="toolTakeOut('${t.id}')" style="flex:2;margin:0">Take out</button></div>
+  </div>`;
+}
+function toolReturnForm(id){
+  const t=tools.find(x=>x.id===id); if(!t) return;
+  toolView='form';
+  document.getElementById('tl-title').textContent='Return: '+t.name;
+  document.getElementById('tl-body').innerHTML=`<div class="tl-form">
+    <div class="tl-note">With <b>${toolEsc(t.holder)}</b> since ${toolDT(t.outAt)} (${toolDays(t.outAt)}).</div>
+    <div class="fg"><label>Returned by</label><input id="tl-person" list="tl-people" value="${toolEsc(t.holder||toolMe())}" autocomplete="off"></div>
+    <div class="fg"><label>Condition</label><select id="tl-cond"><option value="Good">Good</option><option value="Damaged">Damaged</option><option value="Needs calibration">Needs calibration</option><option value="Incomplete">Incomplete / missing parts</option></select></div>
+    <div class="fg"><label>Note (optional)</label><input id="tl-note" maxlength="200"></div>
+    <div style="display:flex;gap:8px"><button class="act" onclick="toolBack()" style="flex:1;justify-content:center">Cancel</button><button class="sub-btn" id="tl-save" onclick="toolReturn('${t.id}')" style="flex:2;margin:0">Return</button></div>
+  </div>`;
+}
+async function toolMove(id,action){
+  const t=tools.find(x=>x.id===id); if(!t) return;
+  const person=document.getElementById('tl-person').value.trim();
+  if(!person){ toast(action==='out'?'Enter who is taking it':'Enter who returned it'); return; }
+  const note=document.getElementById('tl-note').value.trim();
+  const btn=document.getElementById('tl-save'); btn.disabled=true;
+  const F=window._fs, now=Date.now(), me=toolMe();
+  const p=toolPeople.find(x=>x.name.toLowerCase()===person.toLowerCase());
+  const b=F.writeBatch(F.db);
+  let log={toolId:id,toolName:t.name,toolCode:t.code||'',action,person,personUid:p?p.uid:'',byUid:currentUser.uid,byName:me,at:now,ts:F.serverTimestamp(),note};
+  if(action==='out'){
+    const dv=document.getElementById('tl-due').value, due=dv?new Date(dv+'T23:59:59').getTime():0;
+    if(due&&due<now-864e5){ toast('Expected return is in the past'); btn.disabled=false; return; }
+    b.update(F.doc(F.db,'tools',id),{status:'out',holder:person,holderUid:p?p.uid:'',outAt:now,dueAt:due||0,outNote:note,outBy:me});
+    log.dueAt=due||0;
+  }else{
+    const cond=document.getElementById('tl-cond').value;
+    b.update(F.doc(F.db,'tools',id),{status:'in',holder:'',holderUid:'',outAt:0,dueAt:0,outNote:'',outBy:'',lastInAt:now,lastInBy:person});
+    log={...log,condition:cond,outAt:t.outAt||0,takenBy:t.holder||''};
+  }
+  b.set(F.newDoc('toolLog'),log);
+  try{
+    await b.commit();
+    toast(action==='out'?t.name+' taken out by '+person+' ✓':t.name+' returned ✓'+(log.condition&&log.condition!=='Good'?' ('+log.condition+')':''));
+    toolList();
+  }catch(e){
+    btn.disabled=false;
+    toast(/permission/i.test(e.code||e.message)?(action==='out'?'Someone has just taken this tool out':'Could not return: '+(e.code||e.message)):'Failed: '+(e.code||e.message));
+  }
+}
+const toolTakeOut=id=>toolMove(id,'out'), toolReturn=id=>toolMove(id,'in');
+function toolForm(id){
+  if(!toolCanEdit()) return;
+  const t=id?tools.find(x=>x.id===id):{};
+  toolView='form';
+  document.getElementById('tl-title').textContent=id?'Edit tool':'Add tool';
+  const cats=[...new Set(tools.map(x=>x.cat).filter(Boolean))].sort();
+  document.getElementById('tl-body').innerHTML=`<div class="tl-form">
+    <div class="fg"><label>Tool name</label><input id="tf-name" maxlength="200" value="${toolEsc(t.name||'')}" placeholder="e.g. Torque wrench 3/8 (20-100 Nm)"></div>
+    <div class="fg"><label>Code / serial no. (optional)</label><input id="tf-code" maxlength="60" value="${toolEsc(t.code||'')}" placeholder="e.g. TW-01"></div>
+    <div class="fg"><label>Category (optional)</label><input id="tf-cat" list="tl-cats" maxlength="60" value="${toolEsc(t.cat||'')}" placeholder="e.g. Hand tool, Measuring, Power tool"><datalist id="tl-cats">${cats.map(c=>`<option value="${toolEsc(c)}">`).join('')}</datalist></div>
+    <div class="fg"><label>Location (optional)</label><input id="tf-loc" maxlength="60" value="${toolEsc(t.loc||'')}" placeholder="e.g. Tool cabinet A"></div>
+    <div class="fg"><label>Notes (optional)</label><input id="tf-notes" maxlength="300" value="${toolEsc(t.notes||'')}"></div>
+    <div style="display:flex;gap:8px">${id?`<button class="act" onclick="toolDelete('${id}')" style="justify-content:center;color:#B91C1C">Delete</button>`:''}<button class="act" onclick="${id?`toolDetail('${id}')`:'toolBack()'}" style="flex:1;justify-content:center">Cancel</button><button class="sub-btn" id="tf-save" onclick="toolSave(${id?`'${id}'`:''})" style="flex:2;margin:0">Save</button></div>
+  </div>`;
+  document.getElementById('tf-name').focus();
+}
+async function toolSave(id){
+  const v=k=>document.getElementById('tf-'+k).value.trim();
+  const data={name:v('name'),code:v('code'),cat:v('cat'),loc:v('loc'),notes:v('notes')};
+  if(!data.name){ toast('Enter the tool name'); return; }
+  if(data.code&&tools.some(x=>x.id!==id&&x.code&&x.code.toLowerCase()===data.code.toLowerCase())){ toast('Code '+data.code+' is already used'); return; }
+  const F=window._fs, btn=document.getElementById('tf-save'); btn.disabled=true;
+  try{
+    if(id) await F.updateDoc(F.doc(F.db,'tools',id),data);
+    else await F.setDoc(F.newDoc('tools'),{...data,status:'in',holder:'',createdAt:Date.now(),createdBy:currentUser.uid});
+    toast(data.name+' saved ✓'); toolList();
+  }catch(e){ btn.disabled=false; toast('Failed to save: '+(e.code||e.message)); }
+}
+async function toolDelete(id){
+  const t=tools.find(x=>x.id===id); if(!t) return;
+  if(t.status==='out'){ toast('Return it first: '+t.name+' is with '+t.holder); return; }
+  if(!confirm('Delete '+t.name+'?\n\nIts history stays in the log.')) return;
+  try{ await window._fs.deleteDoc(window._fs.doc(window._fs.db,'tools',id)); toast(t.name+' deleted'); toolList(); }
+  catch(e){ toast('Failed to delete: '+(e.code||e.message)); }
+}
+async function toolLogFor(id,max){
+  const F=window._fs;
+  const q=id?F.query(F.collection(F.db,'toolLog'),F.where('toolId','==',id)):F.query(F.collection(F.db,'toolLog'),F.orderBy('at','desc'),F.limit(max||300));
+  const s=await F.getDocs(q);
+  return s.docs.map(d=>d.data()).sort((a,b)=>b.at-a.at);
+}
+function toolLogTable(rows,showTool){
+  if(!rows.length) return '<div class="empty" style="padding:14px 0">No movements yet.</div>';
+  return `<div style="overflow-x:auto"><table class="tl-tbl"><thead><tr><th>When</th>${showTool?'<th>Tool</th>':''}<th>Action</th><th>Person</th><th>Details</th><th>Recorded by</th></tr></thead><tbody>${rows.map(r=>`<tr>
+    <td style="white-space:nowrap">${toolDT(r.at)}</td>${showTool?`<td>${toolEsc(r.toolName)}${r.toolCode?' <span style="color:var(--text3)">'+toolEsc(r.toolCode)+'</span>':''}</td>`:''}
+    <td><span class="tl-st ${r.action==='out'?'out':'in'}">${r.action==='out'?'Taken out':'Returned'}</span></td>
+    <td>${toolEsc(r.person)}</td>
+    <td>${r.action==='in'?[r.condition&&r.condition!=='Good'?'<b style="color:#B91C1C">'+toolEsc(r.condition)+'</b>':toolEsc(r.condition||''),r.outAt?'out '+toolDays(r.outAt).replace('today','under a day'):''].filter(Boolean).join(' · '):[r.dueAt?'due '+toolD(r.dueAt):''].filter(Boolean).join('')}${r.note?'<div style="color:var(--text3)">'+toolEsc(r.note)+'</div>':''}</td>
+    <td>${toolEsc(r.byName)}</td></tr>`).join('')}</tbody></table></div>`;
+}
+async function toolDetail(id){
+  const t=tools.find(x=>x.id===id); if(!t) return;
+  toolView='detail';
+  document.getElementById('tl-title').textContent=t.name;
+  const lt=toolLate(t);
+  document.getElementById('tl-body').innerHTML=`
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"><button class="act" onclick="toolBack()" style="justify-content:center">← All tools</button>
+      ${t.status==='out'?`<button class="act" onclick="toolReturnForm('${id}')">Return</button>`:`<button class="act" onclick="toolOutForm('${id}')">Take out</button>`}
+      ${toolCanEdit()?`<button class="act" onclick="toolForm('${id}')">Edit</button>`:''}</div>
+    <div class="tl-note"><span class="tl-st ${lt?'late':t.status==='out'?'out':'in'}">${lt?'Overdue':t.status==='out'?'Out':'Available'}</span>
+      ${t.status==='out'?` with <b>${toolEsc(t.holder)}</b> since ${toolDT(t.outAt)}${t.dueAt?' · due '+toolD(t.dueAt):''}${t.outNote?' · '+toolEsc(t.outNote):''}`:t.lastInAt?' · last returned '+toolDT(t.lastInAt)+' by '+toolEsc(t.lastInBy):''}</div>
+    <div class="tl-sub" style="white-space:normal">${[t.code&&'Code: '+t.code,t.cat&&'Category: '+t.cat,t.loc&&'Location: '+t.loc,t.notes].filter(Boolean).map(toolEsc).join(' · ')}</div>
+    <div class="tl-sec">History</div><div id="tl-hist"><div class="empty" style="padding:14px 0">Loading...</div></div>`;
+  try{ const rows=await toolLogFor(id); if(toolView==='detail') document.getElementById('tl-hist').innerHTML=toolLogTable(rows,false); }
+  catch(e){ document.getElementById('tl-hist').innerHTML='<div class="empty">Could not load history: '+toolEsc(e.code||e.message)+'</div>'; }
+}
+async function toolHistory(){
+  toolView='history';
+  document.getElementById('tl-title').textContent='Tools history';
+  document.getElementById('tl-body').innerHTML='<div style="margin-bottom:10px"><button class="act" onclick="toolBack()" style="justify-content:center">← All tools</button></div><div id="tl-hist"><div class="empty" style="padding:14px 0">Loading...</div></div>';
+  try{ const rows=await toolLogFor(null,300); if(toolView==='history') document.getElementById('tl-hist').innerHTML='<div class="tl-note">Latest 300 movements.</div>'+toolLogTable(rows,true); }
+  catch(e){ document.getElementById('tl-hist').innerHTML='<div class="empty">Could not load history: '+toolEsc(e.code||e.message)+'</div>'; }
+}
+const TOOL_XL=[['name','Tool name'],['code','Code / serial no.'],['cat','Category'],['loc','Location'],['notes','Notes']];
+function toolTemplate(){
+  const ws=XLSX.utils.aoa_to_sheet([TOOL_XL.map(c=>c[1]),['Torque wrench 3/8 (20-100 Nm)','TW-01','Hand tool','Tool cabinet A',''],['Digital caliper 150mm','DC-01','Measuring','Tool cabinet B','Calibrate yearly']]);
+  ws['!cols']=[{wch:34},{wch:18},{wch:16},{wch:18},{wch:30}];
+  const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'Tools'); XLSX.writeFile(wb,'SpareTrack_Tools_Template.xlsx');
+}
+async function toolImport(file){
+  if(!file||!toolCanEdit()) return;
+  try{
+    const wb=XLSX.read(await file.arrayBuffer(),{type:'array'}), rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{defval:''});
+    const norm=s=>String(s).toLowerCase().replace(/[^a-z]/g,'');
+    const pick=(r,label,key)=>{ const k=Object.keys(r).find(h=>norm(h)===norm(label)||norm(h)===key||(key==='name'&&/^(tool|name|toolname|item)$/.test(norm(h)))||(key==='code'&&/^(code|serial|serialno|tag)$/.test(norm(h)))||(key==='cat'&&norm(h)==='category')||(key==='loc'&&norm(h)==='location')); return k?String(r[k]).trim():''; };
+    const have=new Set(tools.map(t=>(t.code||'').toLowerCase()).filter(Boolean)), haveName=new Set(tools.map(t=>t.name.toLowerCase()));
+    const adds=[]; let skip=0;
+    for(const r of rows){ const d=Object.fromEntries(TOOL_XL.map(([k,l])=>[k,pick(r,l,k)])); if(!d.name){ continue; }
+      if((d.code&&have.has(d.code.toLowerCase()))||(!d.code&&haveName.has(d.name.toLowerCase()))){ skip++; continue; }
+      if(d.code) have.add(d.code.toLowerCase()); haveName.add(d.name.toLowerCase()); adds.push(d); }
+    if(!adds.length){ toast(skip?'All '+skip+' tools are already in the list':'No tools found. Use the Excel template.'); return; }
+    if(!confirm('Add '+adds.length+' tools'+(skip?' ('+skip+' already in the list are skipped)':'')+'?')) return;
+    const F=window._fs;
+    for(let i=0;i<adds.length;i+=400){ const b=F.writeBatch(F.db); adds.slice(i,i+400).forEach(d=>b.set(F.newDoc('tools'),{...d,status:'in',holder:'',createdAt:Date.now(),createdBy:currentUser.uid})); await b.commit(); }
+    toast(adds.length+' tools added ✓');
+  }catch(e){ toast('Import failed: '+(e.code||e.message)); }
+}
+async function toolExport(){
+  let log=[]; try{ log=await toolLogFor(null,2000); }catch(e){}
+  const wb=XLSX.utils.book_new();
+  const ws1=XLSX.utils.aoa_to_sheet([['Tool name','Code','Category','Location','Status','With','Since','Expected return','Purpose','Last returned','Notes'],
+    ...tools.map(t=>[t.name,t.code||'',t.cat||'',t.loc||'',toolLate(t)?'Overdue':t.status==='out'?'Out':'Available',t.status==='out'?t.holder:'',t.status==='out'?toolDT(t.outAt):'',t.status==='out'&&t.dueAt?toolD(t.dueAt):'',t.status==='out'?t.outNote||'':'',t.lastInAt?toolDT(t.lastInAt)+' by '+(t.lastInBy||''):'',t.notes||''])]);
+  ws1['!cols']=[{wch:32},{wch:14},{wch:14},{wch:16},{wch:10},{wch:20},{wch:18},{wch:14},{wch:24},{wch:30},{wch:24}];
+  XLSX.utils.book_append_sheet(wb,ws1,'Tools');
+  const ws2=XLSX.utils.aoa_to_sheet([['Date / time','Tool','Code','Action','Person','Condition','Expected return','Note','Recorded by'],
+    ...log.map(r=>[toolDT(r.at),r.toolName,r.toolCode||'',r.action==='out'?'Taken out':'Returned',r.person,r.condition||'',r.dueAt?toolD(r.dueAt):'',r.note||'',r.byName||''])]);
+  ws2['!cols']=[{wch:18},{wch:32},{wch:14},{wch:11},{wch:20},{wch:16},{wch:14},{wch:28},{wch:18}];
+  XLSX.utils.book_append_sheet(wb,ws2,'History');
+  XLSX.writeFile(wb,'SpareTrack_Tools_'+new Date().toISOString().slice(0,10)+'.xlsx');
+  toast('Tools exported ✓');
+}
+document.getElementById('m-tool').addEventListener('click',e=>{ if(e.target.id==='m-tool') toolClose(); });
+(function(){
+  // Menu entry (before Suppliers)
+  function addNav(){
+    const nav=document.querySelector('.nav'); if(!nav||document.getElementById('nav-tool')) return;
+    const b=document.createElement('button'); b.className='nav-btn'; b.id='nav-tool'; b.onclick=openTools;
+    b.innerHTML='<svg viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>Tools';
+    const s=document.getElementById('nav-sup')||document.getElementById('nav-pm')||document.getElementById('nav-help');
+    s?nav.insertBefore(b,s):nav.appendChild(b);
+  }
+  addNav(); setTimeout(addNav,1500);
+})();
+</script>

@@ -48,6 +48,42 @@ TEMPLATE = r'''
         allow delete: if hasRoleIn(tid, {D}, ['admin','manager','engineer','purchasing']);
       }
 
+      // Tools register: who took which tool and when it came back. Not stock: no quantity,
+      // no value. Admin / manager / engineer keep the list; anyone in the department checks
+      // a tool out or returns it. A tool that is out cannot be taken again until returned.
+      match /tools/{id} {
+        function toolNameOk() {
+          return request.resource.data.name is string
+            && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 200;
+        }
+        function toolMove() {
+          return request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['status','holder','holderUid','outAt','dueAt','outNote','outBy','lastInAt','lastInBy'])
+            && ((resource.data.status == 'in' && request.resource.data.status == 'out'
+                 && request.resource.data.holder is string && request.resource.data.holder.size() > 0)
+              || (resource.data.status == 'out' && request.resource.data.status == 'in'));
+        }
+        allow read: if inDept(tid, {D});
+        allow create: if hasRoleIn(tid, {D}, ['admin','manager','engineer']) && toolNameOk()
+          && request.resource.data.status == 'in';
+        allow update: if (inDept(tid, {D}) && toolMove())
+          || (hasRoleIn(tid, {D}, ['admin','manager','engineer']) && toolNameOk()
+              && !request.resource.data.diff(resource.data).affectedKeys()
+                .hasAny(['status','holder','holderUid','outAt','dueAt','outNote','outBy','lastInAt','lastInBy']));
+        allow delete: if hasRoleIn(tid, {D}, ['admin','manager','engineer']);
+      }
+
+      // Tool movements: written in the recorder's own name, never edited or deleted.
+      match /toolLog/{id} {
+        allow read: if inDept(tid, {D});
+        allow create: if inDept(tid, {D})
+          && request.resource.data.byUid == request.auth.uid
+          && request.resource.data.ts == request.time
+          && request.resource.data.action in ['out','in']
+          && request.resource.data.toolId is string;
+        allow update, delete: if false;
+      }
+
       // Team stocktake: a lead or store role starts it; each member takes the categories
       // they will count (claims/{category}, first come, locked for others) and records
       // counts in their own name while it is open. Admin / manager / engineer finalize.
