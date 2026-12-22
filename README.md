@@ -27,7 +27,7 @@ tools/e2e-life.mjs       Part Lifespan + Budget (20 checks)
 tools/e2e-pm.mjs         PM Schedule + VELOXA import (19 checks)
 tools/e2e-dedicated.mjs  company on its own Firebase project: set-up, company code, suspend (23 checks)
 tools/e2e-departments.mjs departments in one company: separate data, admin sees all (17 checks)
-tools/e2e-tools.mjs      tools register: take out / return, who has what, history (14 checks)
+tools/e2e-tools.mjs      tools register: take out / return, codes, QR labels, scan (23 checks)
 tools/gen-dept-rules.py  writes the per-department rules into firestore.rules (edit its template)
 tools/e2e-modules.mjs    Stock Valuation, PDF, Suppliers, Audit Trail
 tools/e2e-v1-users.mjs   old app (../sparetrack): disable / enable a user (10 checks)
@@ -188,6 +188,10 @@ no value) and do not appear in Inventory, reports or valuation.
 - A tool that is out cannot be taken again until it is returned (the rules refuse it).
 - Filters: Available, Out, Overdue (past the expected return). History per tool and for all tools;
   the log cannot be edited or deleted. Export Excel: current status + history.
+- **Codes and QR:** leave the code blank and the tool gets the next `TL-0001`, `TL-0002`…; **Assign codes**
+  gives one to every tool without a code. Each tool page shows its QR (`STT:<toolId>`, part QRs are `ST:`);
+  **Print QR labels** prints a sheet of 52 mm labels (all tools, or the filtered list), sorted by code.
+  Scanning a tool QR (Tools → Scan QR, or the main Scan QR) opens **Take out**, or **Return** if it is out.
 - Per department, like the rest of the data.
 
 ## Departments (one company, separate data)

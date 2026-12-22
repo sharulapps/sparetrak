@@ -19,6 +19,8 @@ async function login(email, w = 1366) {
   await ctx.route(/^https?:\/\/(?!localhost|127\.0\.0\.1)/, r => r.abort());
   await ctx.route(/^https:\/\/www\.gstatic\.com\/firebasejs\/10\.7\.1\/(firebase-[a-z]+\.js)$/, r =>
     r.fulfill({ contentType: 'text/javascript', body: readFileSync('node_modules/firebase/' + r.request().url().split('/').pop(), 'utf8') }));
+  await ctx.route(/qrcodejs\/1\.0\.0\/qrcode\.min\.js$/, r => r.fulfill({ contentType: 'text/javascript', body: readFileSync('node_modules/qrcodejs/qrcode.min.js', 'utf8') }));
+  await ctx.route(/xlsx\/0\.18\.5\/xlsx\.full\.min\.js$/, r => r.fulfill({ contentType: 'text/javascript', body: readFileSync('node_modules/xlsx/dist/xlsx.full.min.js', 'utf8') }));
   const p = await ctx.newPage();
   p.on('dialog', d => d.accept());
   p.on('pageerror', e => { if (!/emailjs/.test(e.message)) console.log('  [pageerror]', e.message); });
@@ -87,6 +89,43 @@ try {
   await m.screenshot({ path: 'screenshots/50-tool-history.png' });
   await a.evaluate(() => toolHistory()); await a.waitForSelector('#tl-hist table');
   check('All-tools history', (await a.locator('#tl-hist tbody tr').count()) === 2);
+
+  // ── Codes and QR ──
+  await a.evaluate(() => toolList());
+  await a.click('#m-tool button:has-text("+ Add tool")');
+  check('Code field suggests the next automatic code', (await a.getAttribute('#tf-code', 'placeholder')) === 'Leave blank for TL-0001');
+  await a.fill('#tf-name', 'Multimeter Fluke 117'); await a.click('#tf-save');
+  await a.waitForFunction(() => tools.some(t => t.name === 'Multimeter Fluke 117'), null, { timeout: 8000 });
+  check('Blank code becomes TL-0001', await a.evaluate(() => tools.find(t => t.name === 'Multimeter Fluke 117').code) === 'TL-0001');
+  await db.collection('tenants/mnsb/tools').add({ name: 'Grease gun', status: 'in', holder: '' });
+  await db.collection('tenants/mnsb/tools').add({ name: 'Socket set 1/2', status: 'in', holder: '' });
+  await a.waitForFunction(() => tools.length === 5, null, { timeout: 8000 });
+  await a.evaluate(() => toolList());
+  check('"Assign codes" offered for tools without one', /Assign codes \(2\)/.test(await a.textContent('#tl-body')));
+  await a.click('#m-tool button:has-text("Assign codes")');
+  await a.waitForFunction(() => tools.every(t => t.code), null, { timeout: 8000 });
+  const codes = await a.evaluate(() => tools.map(t => t.code).sort().join());
+  check('Assign codes: TL-0002, TL-0003 (existing codes kept)', codes === 'DC-01,TL-0001,TL-0002,TL-0003,TW-01', codes);
+  await a.evaluate(id => toolDetail(id), tw.id); await a.waitForSelector('#tl-qr canvas', { state: 'attached', timeout: 8000 });
+  check('Tool page shows its QR', await a.locator('#tl-qr canvas, #tl-qr img').count() > 0);
+  await a.screenshot({ path: 'screenshots/51-tool-qr.png' });
+  const [pop] = await Promise.all([a.context().waitForEvent('page'), a.evaluate(() => { window.print = () => {}; toolPrintLabels(false); })]);
+  await pop.waitForLoadState(); await pop.evaluate(() => { window.print = () => {}; });
+  check('Print QR labels: one label per tool with code and QR', (await pop.locator('.lb').count()) === 5 && (await pop.locator('.lb img').count()) === 5 && /TL-0003/.test(await pop.textContent('body')));
+  await pop.setViewportSize({ width: 900, height: 700 }); await pop.screenshot({ path: 'screenshots/52-tool-labels.png' });
+  await pop.close();
+  // scanning the tool QR from the main scanner opens Take out / Return
+  await a.evaluate(() => toolClose());
+  await a.evaluate(id => handleScan('STT:' + id), tw.id);
+  await a.waitForSelector('#tl-person', { timeout: 8000 });
+  check('Scanning a tool QR opens "Take out" for an available tool', /Take out: Torque wrench/.test(await a.textContent('#tl-title')));
+  await a.click('#tl-save'); await a.waitForTimeout(1000);
+  await a.evaluate(() => toolClose());
+  await a.evaluate(id => handleScan('STT:' + id), tw.id);
+  await a.waitForSelector('#tl-cond', { timeout: 8000 });
+  check('...and "Return" when it is out', /Return: Torque wrench/.test(await a.textContent('#tl-title')));
+  const partQr = await a.evaluate(async id => { closeM('m-tool'); await handleScan('ST:' + id); return document.getElementById('scan-part-name').textContent; }, (await db.collection('tenants/mnsb/parts').limit(1).get()).docs[0].id);
+  check('Part QR still opens the part', partQr.length > 0, partQr);
 } catch (e) { console.error('E2E error:', e); results.push(false); }
 await browser.close();
 try { process.kill(-server.pid); } catch (e) { server.kill(); }

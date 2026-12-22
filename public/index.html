@@ -7052,7 +7052,7 @@ document.getElementById('m-dept').addEventListener('click',e=>{ if(e.target.id==
 <datalist id="tl-people"></datalist>
 <input type="file" id="tl-file" accept=".xlsx,.xls,.csv" style="display:none" onchange="toolImport(this.files[0]);this.value=''">
 <script>
-let tools=[], toolUnsub=null, toolFilter='all', toolView='list', toolPeople=[];
+let tools=[], toolShown=[], toolUnsub=null, toolFilter='all', toolView='list', toolPeople=[];
 const TOOL_EDIT_ROLES=['admin','manager','engineer'];
 function toolCanEdit(){ return !!(typeof currentUser!=='undefined'&&currentUser&&TOOL_EDIT_ROLES.includes(currentUser.role)); }
 function toolEsc(v){ return String(v==null?'':v).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'); }
@@ -7087,11 +7087,16 @@ function toolList(){
   const list=tools.filter(t=>(toolFilter==='all'||(toolFilter==='in'&&t.status!=='out')||(toolFilter==='out'&&t.status==='out')||(toolFilter==='late'&&toolLate(t)))
     &&(!q||[t.name,t.code,t.cat,t.loc,t.holder].join(' ').toLowerCase().includes(q)));
   const ed=toolCanEdit();
+  toolShown=list;
   document.getElementById('tl-body').innerHTML=`
     <div class="tl-note">Who took which tool and when it came back. Tools are not stock: no quantity, no value.</div>
     <div class="tl-ctl">
       <input id="tl-q" placeholder="Search tool, code, location or person" value="${toolEsc(qv)}" oninput="toolList();const e=document.getElementById('tl-q');e.focus();e.setSelectionRange(e.value.length,e.value.length)">
-      ${ed?`<button class="act" onclick="toolForm()">+ Add tool</button><button class="act" onclick="toolTemplate()">Excel template</button><button class="act" onclick="document.getElementById('tl-file').click()">Import Excel</button>`:''}
+      <button class="act" onclick="toolScan()">Scan QR</button>
+      ${ed?`<button class="act" onclick="toolForm()">+ Add tool</button>`:''}
+      ${ed&&tools.some(t=>!t.code)?`<button class="act" onclick="toolAssignCodes()">Assign codes (${tools.filter(t=>!t.code).length})</button>`:''}
+      ${tools.length?`<button class="act" onclick="toolPrintLabels(${list.length<tools.length?'true':'false'})">Print QR labels${list.length<tools.length?' ('+list.length+')':''}</button>`:''}
+      ${ed?`<button class="act" onclick="toolTemplate()">Excel template</button><button class="act" onclick="document.getElementById('tl-file').click()">Import Excel</button>`:''}
       <button class="act" onclick="toolExport()">Export Excel</button>
     </div>
     <div class="tl-tabs">
@@ -7173,7 +7178,7 @@ function toolForm(id){
   const cats=[...new Set(tools.map(x=>x.cat).filter(Boolean))].sort();
   document.getElementById('tl-body').innerHTML=`<div class="tl-form">
     <div class="fg"><label>Tool name</label><input id="tf-name" maxlength="200" value="${toolEsc(t.name||'')}" placeholder="e.g. Torque wrench 3/8 (20-100 Nm)"></div>
-    <div class="fg"><label>Code / serial no. (optional)</label><input id="tf-code" maxlength="60" value="${toolEsc(t.code||'')}" placeholder="e.g. TW-01"></div>
+    <div class="fg"><label>Tool code (printed on the QR label)</label><input id="tf-code" maxlength="60" value="${toolEsc(t.code||'')}" placeholder="Leave blank for ${toolNextCode()}"></div>
     <div class="fg"><label>Category (optional)</label><input id="tf-cat" list="tl-cats" maxlength="60" value="${toolEsc(t.cat||'')}" placeholder="e.g. Hand tool, Measuring, Power tool"><datalist id="tl-cats">${cats.map(c=>`<option value="${toolEsc(c)}">`).join('')}</datalist></div>
     <div class="fg"><label>Location (optional)</label><input id="tf-loc" maxlength="60" value="${toolEsc(t.loc||'')}" placeholder="e.g. Tool cabinet A"></div>
     <div class="fg"><label>Notes (optional)</label><input id="tf-notes" maxlength="300" value="${toolEsc(t.notes||'')}"></div>
@@ -7185,6 +7190,7 @@ async function toolSave(id){
   const v=k=>document.getElementById('tf-'+k).value.trim();
   const data={name:v('name'),code:v('code'),cat:v('cat'),loc:v('loc'),notes:v('notes')};
   if(!data.name){ toast('Enter the tool name'); return; }
+  if(!data.code) data.code=toolNextCode();
   if(data.code&&tools.some(x=>x.id!==id&&x.code&&x.code.toLowerCase()===data.code.toLowerCase())){ toast('Code '+data.code+' is already used'); return; }
   const F=window._fs, btn=document.getElementById('tf-save'); btn.disabled=true;
   try{
@@ -7227,7 +7233,14 @@ async function toolDetail(id){
     <div class="tl-note"><span class="tl-st ${lt?'late':t.status==='out'?'out':'in'}">${lt?'Overdue':t.status==='out'?'Out':'Available'}</span>
       ${t.status==='out'?` with <b>${toolEsc(t.holder)}</b> since ${toolDT(t.outAt)}${t.dueAt?' · due '+toolD(t.dueAt):''}${t.outNote?' · '+toolEsc(t.outNote):''}`:t.lastInAt?' · last returned '+toolDT(t.lastInAt)+' by '+toolEsc(t.lastInBy):''}</div>
     <div class="tl-sub" style="white-space:normal">${[t.code&&'Code: '+t.code,t.cat&&'Category: '+t.cat,t.loc&&'Location: '+t.loc,t.notes].filter(Boolean).map(toolEsc).join(' · ')}</div>
+    <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:12px">
+      <div id="tl-qr" style="background:#fff;padding:8px;border:1px solid var(--border);border-radius:10px;line-height:0"></div>
+      <div><div style="font-size:12px;color:var(--text3)">Scan to take out or return</div>
+        <div style="font-size:16px;font-weight:800;letter-spacing:1px;margin:4px 0 8px">${toolEsc(t.code||'')}</div>
+        <button class="act" onclick="toolPrintLabels(false,'${id}')">Print QR label</button></div>
+    </div>
     <div class="tl-sec">History</div><div id="tl-hist"><div class="empty" style="padding:14px 0">Loading...</div></div>`;
+  try{ toolQR(document.getElementById('tl-qr'),id,120); }catch(e){}
   try{ const rows=await toolLogFor(id); if(toolView==='detail') document.getElementById('tl-hist').innerHTML=toolLogTable(rows,false); }
   catch(e){ document.getElementById('tl-hist').innerHTML='<div class="empty">Could not load history: '+toolEsc(e.code||e.message)+'</div>'; }
 }
@@ -7238,6 +7251,72 @@ async function toolHistory(){
   try{ const rows=await toolLogFor(null,300); if(toolView==='history') document.getElementById('tl-hist').innerHTML='<div class="tl-note">Latest 300 movements.</div>'+toolLogTable(rows,true); }
   catch(e){ document.getElementById('tl-hist').innerHTML='<div class="empty">Could not load history: '+toolEsc(e.code||e.message)+'</div>'; }
 }
+// ── Codes and QR ──
+// Tool QR = "STT:<toolId>" (part QR is "ST:<partId>", so the two never mix)
+function toolMaxNo(){ return tools.reduce((m,t)=>{ const x=/^TL-(\d+)$/i.exec(t.code||''); return x?Math.max(m,+x[1]):m; },0); }
+function toolNextCode(){ return 'TL-'+String(toolMaxNo()+1).padStart(4,'0'); }
+async function toolAssignCodes(){
+  const miss=tools.filter(t=>!t.code); if(!miss.length) return;
+  let n=toolMaxNo();
+  if(!confirm('Give '+miss.length+' tools a code (TL-'+String(n+1).padStart(4,'0')+' onwards)?')) return;
+  const F=window._fs;
+  try{
+    for(let i=0;i<miss.length;i+=400){ const b=F.writeBatch(F.db); miss.slice(i,i+400).forEach(t=>{ n++; b.update(F.doc(F.db,'tools',t.id),{code:'TL-'+String(n).padStart(4,'0')}); }); await b.commit(); }
+    toast(miss.length+' codes assigned ✓');
+  }catch(e){ toast('Failed: '+(e.code||e.message)); }
+}
+function toolQR(el,id,size){
+  el.innerHTML='';
+  if(typeof QRCode==='undefined'){ el.textContent='QR library not loaded'; return null; }
+  new QRCode(el,{text:'STT:'+id,width:size,height:size,colorDark:'#0A1628',colorLight:'#ffffff',correctLevel:QRCode.CorrectLevel.M});
+  const c=el.querySelector('canvas'); return c?c.toDataURL('image/png'):null;
+}
+function toolPrintLabels(filtered,oneId){
+  const list=(oneId?tools.filter(t=>t.id===oneId):(filtered?toolShown:tools)).slice().sort((a,b)=>String(a.code||'~').localeCompare(String(b.code||'~'),undefined,{numeric:true}));
+  if(!list.length){ toast('No tools to print'); return; }
+  if(typeof QRCode==='undefined'){ toast('QR library not loaded. Check the internet connection.'); return; }
+  const tmp=document.createElement('div'); tmp.style.cssText='position:absolute;left:-9999px;top:0'; document.body.appendChild(tmp);
+  const labels=list.map(t=>{ const d=document.createElement('div'); tmp.appendChild(d); const src=toolQR(d,t.id,240); return {t,src}; });
+  tmp.remove();
+  const co=tenantName()+(typeof hasDepts==='function'&&hasDepts()?' · '+deptName(DEPT):'');
+  const w=window.open('','_blank');
+  if(!w){ toast('Allow pop-ups to print the labels'); return; }
+  w.document.write(`<!DOCTYPE html><html><head><title>Tool QR labels</title><style>
+    body{font-family:Arial,sans-serif;margin:12px}
+    .grid{display:grid;grid-template-columns:repeat(auto-fill,52mm);gap:4mm}
+    .lb{width:52mm;box-sizing:border-box;border:1px dashed #999;border-radius:3mm;padding:3mm;text-align:center;page-break-inside:avoid;break-inside:avoid}
+    .lb img{width:34mm;height:34mm;display:block;margin:0 auto 1.5mm}
+    .code{font-size:13pt;font-weight:800;letter-spacing:.5px}
+    .name{font-size:8.5pt;font-weight:600;margin-top:1mm;line-height:1.25;max-height:2.6em;overflow:hidden}
+    .co{font-size:6.5pt;color:#555;margin-top:1mm;text-transform:uppercase;letter-spacing:.3px}
+    .bar{margin-bottom:10px} @media print{.bar{display:none} body{margin:0}}
+  </style></head><body>
+  <div class="bar"><button onclick="window.print()" style="padding:9px 20px;font-size:14px;cursor:pointer">Print</button> ${list.length} label${list.length===1?'':'s'} · cut along the dashed lines</div>
+  <div class="grid">${labels.map(({t,src})=>`<div class="lb">${src?`<img src="${src}">`:''}<div class="code">${toolEsc(t.code||'')}</div><div class="name">${toolEsc(t.name)}</div><div class="co">${toolEsc(co)} · Tool</div></div>`).join('')}</div>
+  <script>setTimeout(()=>window.print(),600)<\/script></body></html>`);
+  w.document.close();
+}
+// Scan a tool QR: from the Tools screen, or from the main Scan QR
+function toolScan(){ toolClose(); openScanner(); const s=document.getElementById('scan-status'); if(s) s.textContent='Point the camera at the part or tool QR code'; }
+async function toolOpenScanned(id){
+  await openTools();
+  for(let i=0;i<50&&!tools.length;i++) await new Promise(r=>setTimeout(r,100));
+  const t=tools.find(x=>x.id===id);
+  if(!t){ toast('This tool is not in '+(typeof hasDepts==='function'&&hasDepts()?deptName(DEPT):'this company')+"'s register"); toolList(); return; }
+  t.status==='out'?toolReturnForm(id):toolOutForm(id);
+}
+(function(){
+  const base=window.handleScan;
+  window.handleScan=async function(data){
+    const d=String(data||'');
+    if(d.startsWith('STT:')){
+      try{ clearInterval(scanInterval); }catch(e){}
+      try{ closeScanner(); }catch(e){}
+      return toolOpenScanned(d.slice(4).trim());
+    }
+    return base(data);
+  };
+})();
 const TOOL_XL=[['name','Tool name'],['code','Code / serial no.'],['cat','Category'],['loc','Location'],['notes','Notes']];
 function toolTemplate(){
   const ws=XLSX.utils.aoa_to_sheet([TOOL_XL.map(c=>c[1]),['Torque wrench 3/8 (20-100 Nm)','TW-01','Hand tool','Tool cabinet A',''],['Digital caliper 150mm','DC-01','Measuring','Tool cabinet B','Calibrate yearly']]);
@@ -7258,6 +7337,7 @@ async function toolImport(file){
     if(!adds.length){ toast(skip?'All '+skip+' tools are already in the list':'No tools found. Use the Excel template.'); return; }
     if(!confirm('Add '+adds.length+' tools'+(skip?' ('+skip+' already in the list are skipped)':'')+'?')) return;
     const F=window._fs;
+    let n=toolMaxNo(); adds.forEach(d=>{ if(!d.code){ n++; d.code='TL-'+String(n).padStart(4,'0'); } });
     for(let i=0;i<adds.length;i+=400){ const b=F.writeBatch(F.db); adds.slice(i,i+400).forEach(d=>b.set(F.newDoc('tools'),{...d,status:'in',holder:'',createdAt:Date.now(),createdBy:currentUser.uid})); await b.commit(); }
     toast(adds.length+' tools added ✓');
   }catch(e){ toast('Import failed: '+(e.code||e.message)); }
