@@ -413,3 +413,62 @@ test('company directory: anyone may read one code; only the owner lists or write
   await assertSucceeds(getDocs(collection(as('owner'), 'tenantDirectory')));
   await assertSucceeds(setDoc(doc(as('owner'), 'tenantDirectory/dedi'), { status: 'suspended' }, { merge: true }));
 });
+
+// ── Departments: one company, separate data per department ──
+async function seedStore() {
+  await env.withSecurityRulesDisabled(async c => {
+    const db = c.firestore();
+    await setDoc(doc(db, 'tenants/mnsb/members/store-mgr'), { role: 'manager', status: 'active', dept: 'store', name: 'Store mgr' });
+    await setDoc(doc(db, 'tenants/mnsb/members/store-tech'), { role: 'technician', status: 'active', dept: 'store', name: 'Store tech' });
+    await setDoc(doc(db, 'tenants/mnsb/depts/store/parts/s1'), { name: 'Store glove', qty: 9 });
+    await setDoc(doc(db, 'tenants/mnsb/depts/store/suppliers/x'), { name: 'GLOVE SUPPLIER' });
+  });
+}
+test('departments: each sees only its own data; the company admin sees all', async () => {
+  await seedStore();
+  await assertSucceeds(getDocs(collection(as('store-mgr'), 'tenants/mnsb/depts/store/parts')));
+  await assertSucceeds(getDocs(collection(as('store-tech'), 'tenants/mnsb/depts/store/parts')));
+  await assertFails(getDocs(collection(as('store-mgr'), 'tenants/mnsb/parts')));             // main dept
+  await assertFails(getDocs(collection(as('store-mgr'), 'tenants/mnsb/suppliers')));
+  await assertFails(getDocs(collection(as('store-mgr'), 'tenants/mnsb/transactions')));
+  await assertFails(getDocs(collection(as('mnsb-mgr'), 'tenants/mnsb/depts/store/parts')));  // other manager
+  await assertFails(getDocs(collection(as('mnsb-mgr'), 'tenants/mnsb/depts/store/suppliers')));
+  await assertFails(getDoc(doc(as('mnsb-tech'), 'tenants/mnsb/depts/store/parts/s1')));
+  await assertSucceeds(getDocs(collection(as('mnsb-admin'), 'tenants/mnsb/depts/store/parts')));
+  await assertSucceeds(getDocs(collection(as('mnsb-admin'), 'tenants/mnsb/parts')));
+  await assertFails(getDocs(collection(as('acme-admin'), 'tenants/mnsb/depts/store/parts'))); // other company
+});
+test('departments: writes stay inside the department', async () => {
+  await seedStore();
+  await assertSucceeds(setDoc(doc(as('store-mgr'), 'tenants/mnsb/depts/store/parts/s2'), S({ name: 'Mask', qty: 3 })));
+  await assertFails(setDoc(doc(as('mnsb-mgr'), 'tenants/mnsb/depts/store/parts/s3'), S({ name: 'x', qty: 1 })));
+  await assertFails(setDoc(doc(as('store-mgr'), 'tenants/mnsb/parts/p9'), S({ name: 'x', qty: 1 })));
+  await assertFails(setDoc(doc(as('store-tech'), 'tenants/mnsb/depts/store/parts/s4'), S({ name: 'x', qty: 1 })));   // technician
+  await assertSucceeds(addDoc(collection(as('store-tech'), 'tenants/mnsb/depts/store/approvals'), S({ requestedByUid: 'store-tech', status: 'pending' })));
+  // delete with its deletion record in the department
+  const sm = as('store-mgr'), b = writeBatch(sm);
+  b.delete(doc(sm, 'tenants/mnsb/depts/store/parts/s1'));
+  b.set(doc(sm, 'tenants/mnsb/depts/store/deletions/parts~s1'), { col: 'parts', docId: 's1', deletedAt: serverTimestamp() });
+  await assertSucceeds(b.commit());
+  // a company with a part limit (trial) cannot use departments
+  await env.withSecurityRulesDisabled(c => updateDoc(doc(c.firestore(), 'tenants/mnsb'), { maxParts: 10 }));
+  await assertFails(setDoc(doc(as('store-mgr'), 'tenants/mnsb/depts/store/parts/slot-1'), S({ name: 'x', qty: 1 })));
+});
+test('departments: a manager adds and edits users of their own department only', async () => {
+  await seedStore();
+  const add = (db, uid, dept) => { const b = writeBatch(db);
+    b.set(doc(db, `tenants/mnsb/members/${uid}`), { role: 'technician', status: 'active', name: uid, dept });
+    b.set(doc(db, `userTenants/${uid}`), { tenantId: 'mnsb' });
+    b.update(doc(db, 'tenants/mnsb'), { userCount: increment(1) }); return b.commit(); };
+  await assertSucceeds(add(as('store-mgr'), 'new-store', 'store'));
+  await assertFails(add(as('store-mgr'), 'new-main', 'main'));
+  await assertFails(add(as('mnsb-mgr'), 'new-store2', 'store'));
+  await assertSucceeds(add(as('mnsb-admin'), 'new-store3', 'store'));
+  await assertFails(updateDoc(doc(as('mnsb-mgr'), 'tenants/mnsb/members/store-tech'), { role: 'engineer' }));     // other dept
+  await assertFails(updateDoc(doc(as('store-mgr'), 'tenants/mnsb/members/store-tech'), { dept: 'main' }));       // move out
+  await assertSucceeds(updateDoc(doc(as('store-mgr'), 'tenants/mnsb/members/store-tech'), { role: 'engineer' }));
+  await assertSucceeds(updateDoc(doc(as('mnsb-admin'), 'tenants/mnsb/members/store-tech'), { dept: 'main' }));   // admin moves
+  // department list lives on the company doc: admin only
+  await assertSucceeds(updateDoc(doc(as('mnsb-admin'), 'tenants/mnsb'), { depts: { main: { name: 'Maintenance' }, store: { name: 'Store' } } }));
+  await assertFails(updateDoc(doc(as('mnsb-mgr'), 'tenants/mnsb'), { depts: { main: { name: 'X' } } }));
+});

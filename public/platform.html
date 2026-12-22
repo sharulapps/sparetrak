@@ -314,15 +314,22 @@ async function deleteTenant(id){
     toast('Reading data for the backup...');
     const backup={tenantId:id,tenant:{...t},exportedAt:new Date().toISOString()}, refs=[];
     delete backup.tenant.users; delete backup.tenant.activeUsers;
-    for(const c of TENANT_COLS){
-      const snap=await F.getDocs(F.collection(db,'tenants',id,c));
-      backup[c]=snap.docs.map(d=>({id:d.id,...d.data()}));
-      snap.docs.forEach(d=>refs.push(d.ref));
-      // Team stocktakes keep their counts and claims one level down
-      if(c==='stocktakes') for(const d of snap.docs) for(const sub of ['counts','claims']){
-        const ss=await F.getDocs(F.collection(db,'tenants',id,'stocktakes',d.id,sub));
-        backup['stocktake_'+sub]=(backup['stocktake_'+sub]||[]).concat(ss.docs.map(x=>({stocktake:d.id,id:x.id,...x.data()})));
-        ss.docs.forEach(x=>refs.unshift(x.ref));
+    // Main department at tenants/{id}/…, other departments at tenants/{id}/depts/{did}/…
+    const depts=Object.keys(t.depts||{}).filter(k=>k!=='main');
+    for(const did of ['main',...depts]){
+      const base=did==='main'?['tenants',id]:['tenants',id,'depts',did];
+      const out=did==='main'?backup:(backup.departments=backup.departments||{})[did]={name:(t.depts[did]||{}).name||did};
+      for(const c of TENANT_COLS){
+        if(c==='members'&&did!=='main') continue;   // members are company-wide
+        const snap=await F.getDocs(F.collection(db,...base,c));
+        out[c]=snap.docs.map(d=>({id:d.id,...d.data()}));
+        snap.docs.forEach(d=>refs.push(d.ref));
+        // Team stocktakes keep their counts and claims one level down
+        if(c==='stocktakes') for(const d of snap.docs) for(const sub of ['counts','claims']){
+          const ss=await F.getDocs(F.collection(db,...base,'stocktakes',d.id,sub));
+          out['stocktake_'+sub]=(out['stocktake_'+sub]||[]).concat(ss.docs.map(x=>({stocktake:d.id,id:x.id,...x.data()})));
+          ss.docs.forEach(x=>refs.unshift(x.ref));
+        }
       }
     }
     const blob=new Blob([JSON.stringify(backup,(k,v)=>v&&typeof v.toMillis==='function'?v.toMillis():v,1)],{type:'application/json'});

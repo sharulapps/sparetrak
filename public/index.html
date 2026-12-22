@@ -951,6 +951,7 @@ async function sendPasswordReset(email){
     <div class="fg"><label>Full Name</label><input id="nu-name" placeholder="Ahmad bin Ali"></div>
     <div class="fg"><label>Email Address</label><input id="nu-email" type="email" placeholder="ahmad@company.com"></div>
     <div class="fg"><label>Password</label><input id="nu-pass" type="password" placeholder="Minimum 6 characters"></div>
+    <div class="fg" id="nu-dept-wrap" style="display:none"><label>Department</label><select id="nu-dept"></select></div>
     <div class="fg"><label>Role</label>
       <select id="nu-role">
         <option value="technician">Technician</option>
@@ -1564,10 +1565,29 @@ let currentUser=null;
 // helpers prefix tenants/{TID}/ automatically, so no query can reach another
 // tenant by accident. Firestore rules enforce the same boundary server-side.
 let TID=null, TENANT=null;
+// Department: 'main' keeps its data at tenants/{TID}/{col}; any other department at
+// tenants/{TID}/depts/{DEPT}/{col}. Members stay at company level (tenants/{TID}/members).
+let DEPT='main';
 const TENANT_COLS={parts:'parts',transactions:'transactions',approvals:'approvals',users:'members'};
+const COMPANY_COLS=['users','members'];
+// Company (+ department) id for caches: two companies or departments never share one
+function scopeId(){ return TID?(DEPT&&DEPT!=='main'?TID+'~'+DEPT:TID):null; }
 // Per-tenant localStorage keys, so two companies on one device never share a cache
-function tenantKey(k){return k+'_'+(TID||'none');}
-function ntfyTopic(){return (TENANT&&TENANT.settings&&TENANT.settings.ntfyTopic)||'';}
+function tenantKey(k){return k+'_'+(scopeId()||'none');}
+// Departments of the company: [{id,name,...}], main first
+function deptList(){
+  const d=(TENANT&&TENANT.depts)||{};
+  const list=Object.keys(d).filter(k=>k!=='main'&&d[k]).map(k=>({id:k,...d[k]})).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+  return [{id:'main',...(d.main||{}),name:(d.main&&d.main.name)||'Main'},...list];
+}
+function deptEsc(v){ return String(v==null?'':v).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'); }
+function hasDepts(){ return deptList().length>1; }
+function deptName(id){ const x=deptList().find(d=>d.id===(id||'main')); return x?x.name:(id||'Main'); }
+function ntfyTopic(){
+  const d=DEPT!=='main'&&TENANT&&TENANT.depts&&TENANT.depts[DEPT];
+  if(d) return d.ntfyTopic||'';
+  return (TENANT&&TENANT.settings&&TENANT.settings.ntfyTopic)||'';
+}
 function tenantName(){return (TENANT&&TENANT.name)||'SpareTrack';}
 
 // ── PLAN LIMITS (free trial: 3 users, 10 parts) ──
@@ -1779,7 +1799,9 @@ async function initFirebase(){
     }
     const auth=am.getAuth(app);
     if(USE_EMULATOR) am.connectAuthEmulator(auth,'http://127.0.0.1:9099',{disableWarnings:true});
-    const tPath=name=>{ if(!TID) throw new Error('No company selected'); return ['tenants',TID,TENANT_COLS[name]||name]; };
+    const tPath=name=>{ if(!TID) throw new Error('No company selected');
+      const col=TENANT_COLS[name]||name;
+      return DEPT&&DEPT!=='main'&&!COMPANY_COLS.includes(name)?['tenants',TID,'depts',DEPT,col]:['tenants',TID,col]; };
     // Sentinels made through window._fs are remembered so the local cache can
     // apply them (increment / deleteField) without waiting for the server.
     const SENT=new WeakMap();
@@ -1798,7 +1820,7 @@ async function initFirebase(){
         set(ref,data,opts){ const t=syncTarget(ref); if(t){ data=stamp(data); const x=data; ops.push(()=>localApply(t.col,t.id,x,opts&&opts.merge?'merge':'set',SENT)); touched.push(t); } opts?b.set(ref,data,opts):b.set(ref,data); return w; },
         update(ref,data){ const t=syncTarget(ref); if(t){ data=stamp(data); const x=data; ops.push(()=>localApply(t.col,t.id,x,'update',SENT)); touched.push(t); } b.update(ref,data); return w; },
         // Deleting a synced doc leaves deletions/{col}~{id} so other devices drop it too
-        delete(ref){ const t=syncTarget(ref); if(t){ b.set(fsm.doc(d,'tenants',TID,'deletions',t.col+'~'+t.id),{col:t.col,docId:t.id,deletedAt:fsm.serverTimestamp()}); ops.push(()=>localApply(t.col,t.id,null,'delete')); touched.push(t); } b.delete(ref); return w; },
+        delete(ref){ const t=syncTarget(ref); if(t){ b.set(fsm.doc(d,...tPath('deletions'),t.col+'~'+t.id),{col:t.col,docId:t.id,deletedAt:fsm.serverTimestamp()}); ops.push(()=>localApply(t.col,t.id,null,'delete')); touched.push(t); } b.delete(ref); return w; },
         size:()=>ops.length,
         async commit(){ ops.forEach(f=>f()); try{ return await b.commit(); }catch(e){ syncRefetch(touched); throw e; } }
       };
@@ -1880,7 +1902,7 @@ async function afterSignIn(user){
       if(typeof loadStkHistory==='function'){ loadStkHistory(); if(typeof renderStkHistory==='function') renderStkHistory(); }
       document.getElementById('firebase-status').innerHTML='<span style="color:var(--green-text)">✓ Firebase connected. Data sync active for '+tenantName()+'.</span>';
       document.getElementById('sync-bar').classList.add('show');
-      document.getElementById('sync-msg').textContent='Cloud sync active - '+currentUser.name+' ('+currentUser.role+') · '+tenantName();
+      document.getElementById('sync-msg').textContent='Cloud sync active - '+currentUser.name+' ('+currentUser.role+') · '+tenantName()+(hasDepts()?' · '+deptName(DEPT):'');
       listenCloud();
       await startSync();
 }
@@ -1905,6 +1927,14 @@ async function loadTenantContext(user){
   TID=tid;
   TENANT={id:tid,...t.data()};
   currentUser={uid:user.uid,email:user.email,...m.data()};
+  // Own department; the company admin may open any (remembered on this device)
+  const own=currentUser.dept||'main';
+  DEPT=own;
+  if(currentUser.role==='admin'){
+    let pick=null; try{ pick=localStorage.getItem('st_dept_'+tid); }catch(e){}
+    if(pick&&(pick==='main'||(TENANT.depts&&TENANT.depts[pick]))) DEPT=pick;
+    else if(own!=='main'&&!(TENANT.depts&&TENANT.depts[own])) DEPT='main';
+  }
 }
 
 // ── NOTIFICATIONS (ntfy) ─────────────────────
@@ -1977,8 +2007,13 @@ async function saveNtfyTopic(topic){
   if(topic===ntfyTopic()){toggleNtfyEdit(false);return;}
   try{
     const {updateDoc,rootDoc,db}=window._fs;
-    await updateDoc(rootDoc(db,'tenants',TID),{'settings.ntfyTopic':topic});
-    TENANT.settings={...(TENANT.settings||{}),ntfyTopic:topic};
+    if(DEPT!=='main'){
+      await updateDoc(rootDoc(db,'tenants',TID),{['depts.'+DEPT+'.ntfyTopic']:topic});
+      TENANT.depts[DEPT]={...TENANT.depts[DEPT],ntfyTopic:topic};
+    }else{
+      await updateDoc(rootDoc(db,'tenants',TID),{'settings.ntfyTopic':topic});
+      TENANT.settings={...(TENANT.settings||{}),ntfyTopic:topic};
+    }
     renderNtfyCard();
     toast('Topic updated ✓ — everyone must subscribe to the new topic');
   }catch(e){ toast('Failed to update topic: '+(e.code||e.message)); }
@@ -1991,8 +2026,11 @@ function regenNtfyTopic(){
 function applyTenantBranding(){
   renderPlanBanner();
   const el=document.getElementById('tenant-name');
-  if(el) el.textContent=tenantName();
-  document.title=tenantName()+' · SpareTrack';
+  if(el){ el.textContent=tenantName()+(hasDepts()?' · '+deptName(DEPT):'');
+    el.title=hasDepts()?(currentUser&&currentUser.role==='admin'?'Department: '+deptName(DEPT)+' (tap to change)':'Department: '+deptName(DEPT)):'';
+    el.style.cursor=hasDepts()&&currentUser&&currentUser.role==='admin'?'pointer':'';
+    el.onclick=hasDepts()&&currentUser&&currentUser.role==='admin'?()=>openDepts():null; }
+  document.title=tenantName()+(hasDepts()?' · '+deptName(DEPT):'')+' · SpareTrack';
   const sub=document.getElementById('users-sub');
   if(sub) sub.textContent='Add and manage user accounts for '+tenantName();
   renderNtfyCard();
@@ -2060,11 +2098,14 @@ function plainDoc(snap){
 // Server time of a write in microseconds (the "changed since" point is kept exact,
 // so reopening the app doesn't re-read the documents of the last batch again)
 function tsUs(t){ return t&&typeof t.seconds==='number'?t.seconds*1e6+Math.floor((t.nanoseconds||0)/1e3):0; }
-// tenants/{TID}/{parts|transactions|approvals}/{id} -> {col,id}
+// tenants/{TID}/{parts|transactions|approvals}/{id} (main department) or
+// tenants/{TID}/depts/{DEPT}/{col}/{id} -> {col,id}, for the open department only
 function syncTarget(ref){
   if(!TID||!ref||typeof ref.path!=='string') return null;
   const s=ref.path.split('/');
-  return s.length===4&&s[0]==='tenants'&&s[1]===TID&&SYNC_COLS[s[2]]?{col:s[2],id:s[3]}:null;
+  if(s[0]!=='tenants'||s[1]!==TID) return null;
+  if(DEPT==='main') return s.length===4&&SYNC_COLS[s[2]]?{col:s[2],id:s[3]}:null;
+  return s.length===6&&s[2]==='depts'&&s[3]===DEPT&&SYNC_COLS[s[4]]?{col:s[4],id:s[5]}:null;
 }
 // Optimistic local copy of a write (the server copy replaces it when it arrives)
 function localApply(col,id,data,mode,SENT){
@@ -2121,7 +2162,8 @@ function syncChanged(cols){
 function syncSaveSoon(){ clearTimeout(sync.saveT); sync.saveT=setTimeout(syncSaveNow,800); }
 async function syncSaveNow(){
   clearTimeout(sync.saveT);
-  const t=sync.tid; if(!t||t!==TID) return;
+  if(!sync.tid||sync.tid!==TID) return;
+  const t=sync.scope||sync.tid;
   const cols=[...sync.save]; sync.save.clear();
   for(const col of cols) if(sync.docs[col]&&sync.meta[col])
     await idbPut(t+'/'+col,{v:SYNC_V,docs:Object.values(sync.docs[col]),...sync.meta[col]});
@@ -2201,18 +2243,18 @@ async function attachSync(){
 }
 async function startSync(){
   stopSync();
-  sync.tid=TID; sync.docs={}; sync.meta={}; sync.save.clear();
+  sync.tid=TID; sync.scope=scopeId(); sync.docs={}; sync.meta={}; sync.save.clear();
   sync.stats={cacheDocs:0,serverDocs:0,deltaDocs:0,full:[]};
   const myTid=TID;
   for(const col of Object.keys(SYNC_COLS)){
-    const c=await idbGet(myTid+'/'+col);
+    const c=await idbGet(sync.scope+'/'+col);
     if(c&&c.v===SYNC_V&&Array.isArray(c.docs)){
       const m={}; c.docs.forEach(d=>{ m[d.id]=d; }); sync.docs[col]=m;
       sync.meta[col]={lastSyncUs:c.lastSyncUs||0,fullAt:c.fullAt||0,windowFrom:c.windowFrom||0};
       sync.stats.cacheDocs+=c.docs.length;
     }
   }
-  const dm=await idbGet(myTid+'/_deletions');
+  const dm=await idbGet(sync.scope+'/_deletions');
   // No deletion marker yet: start a little in the past to allow for clock drift
   sync.meta._del={lastDel:(dm&&dm.v===SYNC_V&&dm.lastDel)||Date.now()-10*60e3};
   if(TID!==myTid) return;
@@ -3787,6 +3829,9 @@ async function createUser(){
   if(!name||!email||!pass){toast('Please fill in all fields!');return;}
   if(pass.length<6){toast('Password must be at least 6 characters');return;}
   if(role==='admin'&&currentUser.role!=='admin'){toast('Only an admin can create another admin');return;}
+  // Department: the admin chooses; a manager adds to their own
+  const dSel=document.getElementById('nu-dept');
+  const dept=currentUser.role==='admin'?((hasDepts()&&dSel&&dSel.value)||'main'):(currentUser.dept||'main');
   if(userLimit()&&(Number(TENANT.userCount)||0)>=userLimit()){toast(planLimitError('users').message);return;}
   const A=window._auth; let sec=null;
   try{
@@ -3801,12 +3846,12 @@ async function createUser(){
     const {writeBatch,rootDoc,doc,db}=window._fs;
     const batch=writeBatch(db);
     batch.set(rootDoc(db,'userTenants',uid),{tenantId:TID});
-    batch.set(doc(db,'users',uid),{name,email,role,status:'active',createdAt:Date.now(),createdBy:currentUser.uid});
+    batch.set(doc(db,'users',uid),{name,email,role,dept,status:'active',createdAt:Date.now(),createdBy:currentUser.uid});
     batch.update(window._fs.rootDoc(db,'tenants',TID),{userCount:window._fs.increment(1)});
     await batch.commit();
     TENANT.userCount=(Number(TENANT.userCount)||0)+1; renderPlanBanner();
     try{ sendWelcomeEmail(name, email, pass); }catch(e){}
-    toast('User '+name+' added to '+tenantName()+' ✓');
+    toast('User '+name+' added to '+tenantName()+(hasDepts()?' · '+deptName(dept):'')+' ✓');
     ['nu-name','nu-email','nu-pass'].forEach(id=>document.getElementById(id).value='');
     loadUsers();
   }catch(e){
@@ -3839,6 +3884,9 @@ async function loadUsers(){
     const {collection,getDocs,db}=window._fs;
     const snap=await getDocs(collection(db,'users'));
     allUsers=snap.docs.map(d=>({uid:d.id,...d.data()}));
+    // Everyone but the company admin works with their own department's users only
+    if(currentUser.role!=='admin') allUsers=allUsers.filter(u=>(u.dept||'main')===(currentUser.dept||'main'));
+    else if(hasDepts()) allUsers.sort((a,b)=>deptName(a.dept).localeCompare(deptName(b.dept))||String(a.name||'').localeCompare(String(b.name||'')));
     renderUserList();
   }catch(e){console.error(e);}
 }
@@ -3847,6 +3895,17 @@ const ROLE_COLORS={admin:'var(--red-bg)',manager:'var(--blue-bg)',engineer:'var(
 const ROLE_TEXT={admin:'var(--red-text)',manager:'var(--blue-text)',engineer:'var(--green-text)',technician:'var(--text2)',finance:'#7C3AED',purchasing:'#B45309'};
 
 function renderUserList(){
+  // Department field of the add-user form
+  const dw=document.getElementById('nu-dept-wrap'), ds=document.getElementById('nu-dept');
+  if(dw&&ds){
+    dw.style.display=hasDepts()?'':'none';
+    const isAdm=currentUser.role==='admin', cur=ds.value;
+    ds.innerHTML=(isAdm?deptList():deptList().filter(d=>d.id===(currentUser.dept||'main'))).map(d=>`<option value="${d.id}">${deptEsc(d.name)}</option>`).join('');
+    ds.disabled=!isAdm; ds.value=isAdm?(cur&&deptList().some(d=>d.id===cur)?cur:DEPT):(currentUser.dept||'main');
+  }
+  const deptCell=u=>!hasDepts()?'':(currentUser.role==='admin'&&u.uid!==currentUser.uid
+    ?`<select onchange="updateUserDept('${u.uid}',this.value)" title="Department" style="font-size:11px;padding:3px 6px;border:0.5px solid var(--border);border-radius:6px;background:var(--bg2);color:var(--text2);cursor:pointer;max-width:140px">${deptList().map(d=>`<option value="${d.id}" ${(u.dept||'main')===d.id?'selected':''}>${deptEsc(d.name)}</option>`).join('')}</select>`
+    :`<span style="font-size:11px;color:var(--text3)">${deptEsc(deptName(u.dept))}</span>`);
   const html=allUsers.map(u=>`
     <div style="background:var(--bg);border:0.5px solid var(--border);border-radius:var(--radius);padding:12px 14px;margin-bottom:8px;display:flex;align-items:center;gap:10px">
       <div style="width:38px;height:38px;border-radius:50%;background:var(--blue-bg);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:15px;color:var(--blue-text);flex-shrink:0">
@@ -3861,6 +3920,7 @@ function renderUserList(){
         <span style="font-size:11px;padding:3px 9px;border-radius:20px;font-weight:500;background:${ROLE_COLORS[u.role]||'var(--bg2)'};color:${ROLE_TEXT[u.role]||'var(--text2)'}">
           ${(u.role||'').toUpperCase()}
         </span>
+        ${deptCell(u)}
         ${u.uid===currentUser.uid?'<span style="font-size:11px;color:var(--text3)">You</span>':(currentUser.role!=='admin'&&u.role==='admin')?'':`<div style="display:flex;gap:6px;align-items:center">
         <select onchange="updateUserRole('${u.uid}',this.value)" style="font-size:11px;padding:3px 6px;border:0.5px solid var(--border);border-radius:6px;background:var(--bg2);color:var(--text2);cursor:pointer">
           ${['technician','engineer','manager','finance','purchasing','production','admin'].filter(r=>r!=='admin'||currentUser.role==='admin').map(r=>`<option value="${r}" ${u.role===r?'selected':''}>${r}</option>`).join('')}
@@ -3875,6 +3935,18 @@ function renderUserList(){
   if(ul2) ul2.innerHTML=html||'<div class="empty" style="padding:20px 0">No users yet</div>';
 }
 
+// Company admin: move a user to another department (they see its data from their next sign-in)
+async function updateUserDept(uid,dept){
+  if(!currentUser||currentUser.role!=='admin') return;
+  const user=allUsers.find(u=>u.uid===uid); if(!user) return;
+  if(!confirm('Move '+(user.name||user.email)+' to '+deptName(dept)+'?\n\nThey will see only '+deptName(dept)+'\'s stock and records.')){ renderUserList(); return; }
+  try{
+    const {doc,updateDoc,db}=window._fs;
+    await updateDoc(doc(db,'users',uid),{dept});
+    user.dept=dept; renderUserList();
+    toast((user.name||user.email)+' moved to '+deptName(dept)+' ✓');
+  }catch(e){ toast('Failed to move user: '+(e.code||e.message)); renderUserList(); }
+}
 async function updateUserRole(uid, newRole){
   if(!can('users'))return;
   try{
@@ -6822,5 +6894,97 @@ function tsBanner(){
   }
   document.getElementById('m-tstk').addEventListener('click',e=>{ if(e.target.id==='m-tstk') closeM('m-tstk'); });
   setInterval(()=>{ if(!tsUnsubS&&tsMe().uid&&window._fs&&typeof parts!=='undefined'&&parts.length) tsWatch(); if(tsOpen) tsBanner(); },2000);
+})();
+</script>
+
+<!-- ═══ DEPARTMENTS: one company, separate stock per department (company admin) ═══ -->
+<style>
+#m-dept .dp-intro{font-size:12.5px;color:var(--text2);line-height:1.5;margin-bottom:14px}
+#m-dept .dp-row{display:flex;align-items:center;gap:8px;padding:10px 12px;border:0.5px solid var(--border);border-radius:var(--radius);margin-bottom:8px;background:var(--bg)}
+#m-dept .dp-row.cur{border-color:var(--blue);box-shadow:inset 0 0 0 1px var(--blue)}
+#m-dept .dp-row input,#m-dept .dp-add input{flex:1;min-width:0;box-sizing:border-box;padding:8px 10px;border:0.5px solid var(--border);border-radius:8px;background:var(--bg2);color:var(--text);font:inherit;font-size:14px}
+#m-dept .dp-meta{font-size:11px;color:var(--text3);white-space:nowrap}
+#m-dept .dp-row .act,#m-dept .dp-add .act{padding:7px 12px;flex-shrink:0}
+#m-dept .dp-add{display:flex;gap:8px;margin-top:6px}
+#m-dept .dp-cur{font-size:11px;font-weight:700;color:var(--blue);padding:0 6px;flex-shrink:0}
+</style>
+<div class="overlay" id="m-dept">
+<div class="sheet" style="padding-bottom:24px">
+  <div class="sheet-title">
+    <span>Departments</span>
+    <button class="close" aria-label="Close" onclick="closeM('m-dept')"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+  </div>
+  <div class="dp-intro">Each department has its own parts, transactions, requests, suppliers, stocktakes, audit trail and low-stock alert topic. Users see only their own department (set it in User Management); only the company admin can open every department.</div>
+  <div id="dp-list"></div>
+  <div style="font-size:12px;font-weight:600;color:var(--text2);margin-top:14px">New department</div>
+  <div class="dp-add"><input id="dp-new" maxlength="40" placeholder="e.g. Production Store" onkeydown="if(event.key==='Enter')deptAdd()"><button class="act" onclick="deptAdd()">Add</button></div>
+</div>
+</div>
+<script>
+function deptCanManage(){ return !!(typeof currentUser!=='undefined'&&currentUser&&currentUser.role==='admin'&&useCloud&&TENANT&&!partLimit()); }
+let deptUsers={};
+async function openDepts(){
+  if(!deptCanManage()){ toast(partLimit()?'Departments need a plan without a part limit':'Only the company admin can manage departments'); return; }
+  document.getElementById('m-dept').classList.add('open');
+  deptRender();
+  try{
+    const F=window._fs, snap=await F.getDocs(F.collection(F.db,'users'));
+    deptUsers={}; snap.docs.forEach(d=>{ const k=d.data().dept||'main'; deptUsers[k]=(deptUsers[k]||0)+1; });
+    deptRender();
+  }catch(e){}
+}
+function deptRender(){
+  document.getElementById('dp-list').innerHTML=deptList().map(d=>`<div class="dp-row ${d.id===DEPT?'cur':''}">
+    <input value="${deptEsc(d.name)}" maxlength="40" aria-label="Department name" onchange="deptRename('${d.id}',this.value)">
+    <span class="dp-meta">${deptUsers[d.id]!=null?deptUsers[d.id]+' user'+(deptUsers[d.id]===1?'':'s'):''}</span>
+    ${d.id===DEPT?'<span class="dp-cur">Open now</span>':`<button class="act" onclick="deptOpen('${d.id}')">Open</button>`}
+  </div>`).join('');
+}
+async function deptSave(patch){
+  const F=window._fs;
+  await F.updateDoc(F.rootDoc(F.db,'tenants',TID),patch);
+  const t=await F.getDoc(F.rootDoc(F.db,'tenants',TID));
+  if(t.exists()) TENANT={id:TID,...t.data()};
+  applyTenantBranding(); if(typeof renderUserList==='function'&&document.getElementById('m-users').classList.contains('open')) renderUserList();
+  deptRender();
+}
+async function deptAdd(){
+  const inp=document.getElementById('dp-new'), name=inp.value.trim();
+  if(!name){ toast('Enter the department name'); return; }
+  if(deptList().some(d=>d.name.toLowerCase()===name.toLowerCase())){ toast('"'+name+'" already exists'); return; }
+  const a=new Uint8Array(4); crypto.getRandomValues(a);
+  const id=(name.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,20).replace(/-+$/,'')||'dept')+'-'+[...a].map(b=>'abcdefghijkmnpqrstuvwxyz23456789'[b%32]).join('');
+  try{
+    await deptSave({['depts.'+id]:{name,ntfyTopic:randomNtfyTopic(),createdAt:Date.now(),createdBy:currentUser.uid}});
+    inp.value='';
+    toast(name+' added ✓ — add its users in User Management');
+  }catch(e){ toast('Failed to add department: '+(e.code||e.message)); }
+}
+async function deptRename(id,name){
+  name=String(name||'').trim();
+  if(!name||name===deptName(id)){ deptRender(); return; }
+  if(deptList().some(d=>d.id!==id&&d.name.toLowerCase()===name.toLowerCase())){ toast('"'+name+'" already exists'); deptRender(); return; }
+  try{ await deptSave({['depts.'+id+'.name']:name}); toast('Renamed to '+name+' ✓'); }
+  catch(e){ toast('Failed to rename: '+(e.code||e.message)); deptRender(); }
+}
+// Open another department: remembered on this device, the app restarts in it
+function deptOpen(id){
+  try{ localStorage.setItem('st_dept_'+TID,id); }catch(e){}
+  try{ if(typeof syncSaveNow==='function') syncSaveNow(); }catch(e){}
+  toast('Opening '+deptName(id)+'...');
+  setTimeout(()=>location.reload(),300);
+}
+document.getElementById('m-dept').addEventListener('click',e=>{ if(e.target.id==='m-dept') closeM('m-dept'); });
+// Menu entry for the company admin
+(function(){
+  function addNav(){
+    const nav=document.querySelector('.nav'); if(!nav) return;
+    let b=document.getElementById('nav-dept');
+    if(!b){ b=document.createElement('button'); b.className='nav-btn'; b.id='nav-dept'; b.onclick=openDepts;
+      b.innerHTML='<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Departments';
+      const h=document.getElementById('nav-help'); h?nav.insertBefore(b,h):nav.appendChild(b); }
+    b.style.display=deptCanManage()?'':'none';
+  }
+  addNav(); setInterval(addNav,3000);
 })();
 </script>

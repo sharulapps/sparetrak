@@ -18,7 +18,7 @@ firestore.rules          security rules — paste into Firebase Console → Fire
 migrate.mjs              copy MNSB data from the old project into this one
 MIGRATION.md             step-by-step setup + cutover guide (start here)
 seed.mjs                 demo data for local emulators
-tests/rules.test.mjs     48 security-rules tests
+tests/rules.test.mjs     51 security-rules tests
 tools/e2e.mjs            browser walkthrough on emulators (28 checks + screenshots)
 tools/test-migrate.mjs   migration rehearsal old project → new project (18 checks)
 tools/e2e-trial.mjs      free-trial sign-up + plan limits walkthrough (17 checks)
@@ -26,6 +26,8 @@ tools/e2e-scale.mjs      cache/delta sync, atomic stock, alerts, batched import 
 tools/e2e-life.mjs       Part Lifespan + Budget (20 checks)
 tools/e2e-pm.mjs         PM Schedule + VELOXA import (19 checks)
 tools/e2e-dedicated.mjs  company on its own Firebase project: set-up, company code, suspend (23 checks)
+tools/e2e-departments.mjs departments in one company: separate data, admin sees all (17 checks)
+tools/gen-dept-rules.py  writes the per-department rules into firestore.rules (edit its template)
 tools/e2e-modules.mjs    Stock Valuation, PDF, Suppliers, Audit Trail
 tools/e2e-v1-users.mjs   old app (../sparetrack): disable / enable a user (10 checks)
 tools/e2e-label.mjs      Scan Part Label: fake camera + real OCR, QR scanner unchanged (17 checks)
@@ -49,7 +51,10 @@ tenants/{tid}                     { name, status, plan, maxUsers, maxParts, user
   transactions/{id}               { partId, type, qty, date, createdAt, updatedAt }
   approvals/{id}                  { …, status, createdAt, updatedAt }
   deletions/{col}~{docId}         { col, docId, deletedAt }  tells other devices a doc was deleted
+  depts/{did}/…                   another department's parts, transactions, approvals, suppliers,
+                                  stocktakes, auditLog, deletions (same layout as above)
 ```
+Members are company-wide (`members/{uid}.dept`, missing = `main`); `tenants/{tid}.depts` = `{ did: { name, ntfyTopic } }`.
 
 Roles: `admin, manager, engineer, technician, finance, purchasing, production`
 (rights match `PERMISSIONS` in index.html; rules enforce them).
@@ -169,6 +174,21 @@ stock, parts without a Unit Cost flagged, Excel export.
 Max Stock, supplier, cost, signature lines), Stock valuation, PM schedule, Spare part budget. Company name
 on the reports is set in the dialog (remembered per device). jsPDF 2.5.1 + autoTable 3.8.2 from cdnjs,
 loaded only when a report is made.
+
+## Departments (one company, separate data)
+
+For a company where each department keeps its own stock. **Departments** in the menu (company admin;
+plans without a part limit) → rename the first department (its data is the company's existing data,
+nothing moves) and **Add** others. In **User Management** pick each user's department.
+- A user sees and changes only their department: parts, transactions, requests, suppliers, stocktakes,
+  audit trail, PM / lifespan / budget / valuation (all built from that data). The rules enforce it.
+- Managers add and edit users of their own department only, and see only them in the list.
+- Only the company admin opens every department: **Departments → Open**, or tap the department name in the header.
+  The choice is remembered on that device. The admin moves users with the department picker in the user list.
+- Each department has its own low-stock alert topic (Settings → notifications, while that department is open).
+- A department cannot be deleted from the app yet; rename it or move its users.
+- Rules: the department rules are written by `python3 tools/gen-dept-rules.py` (edit the template in it).
+  Test: `npm run e2e:departments`.
 
 ## Dedicated database (company on its own Firebase project)
 
