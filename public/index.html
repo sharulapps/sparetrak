@@ -1005,6 +1005,7 @@ async function sendPasswordReset(email){
     <svg style="width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;display:block" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
     Sign Out
   </button>
+  <div class="dept-side" id="dept-side" style="display:none"></div>
 </div>
 
 <div class="nav">
@@ -1041,6 +1042,8 @@ async function sendPasswordReset(email){
     Approval <span id="approval-badge"></span>
   </button>
 </div>
+
+<div class="dept-bar" id="dept-bar" style="display:none"></div>
 
 <div id="inv" class="section active">
   <div class="plan-banner" id="plan-banner" style="display:none"></div>
@@ -2031,6 +2034,12 @@ function applyTenantBranding(){
     el.style.cursor=hasDepts()&&currentUser&&currentUser.role==='admin'?'pointer':'';
     el.onclick=hasDepts()&&currentUser&&currentUser.role==='admin'?()=>openDepts():null; }
   document.title=tenantName()+(hasDepts()?' · '+deptName(DEPT):'')+' · SpareTrack';
+  const bar=document.getElementById('dept-bar');
+  if(bar){ const adm=currentUser&&currentUser.role==='admin';
+    bar.style.display=hasDepts()?'':'none';
+    const side=document.getElementById('dept-side');
+    bar.innerHTML=hasDepts()?'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg><span class="db-lbl">Department: <b>'+deptEsc(deptName(DEPT))+'</b></span>'+(adm?'<button onclick="openDepts()">Switch</button>':''):'';
+    if(side){ side.innerHTML=hasDepts()?'<span class="db-lbl"><small>DEPARTMENT</small><b>'+deptEsc(deptName(DEPT))+'</b></span>'+(adm?'<button onclick="openDepts()">Switch</button>':''):''; side.classList.toggle('on',hasDepts()); } }
   const sub=document.getElementById('users-sub');
   if(sub) sub.textContent='Add and manage user accounts for '+tenantName();
   renderNtfyCard();
@@ -6907,6 +6916,22 @@ function tsBanner(){
 #m-dept .dp-row .act,#m-dept .dp-add .act{padding:7px 12px;flex-shrink:0}
 #m-dept .dp-add{display:flex;gap:8px;margin-top:6px}
 #m-dept .dp-cur{font-size:11px;font-weight:700;color:var(--blue);padding:0 6px;flex-shrink:0}
+</style>
+<style>
+.dept-bar{display:flex;align-items:center;gap:10px;margin:10px 16px 0;padding:9px 12px;border-radius:var(--radius);background:var(--blue-bg);color:var(--blue-text);font-size:13px;border:0.5px solid var(--blue)}
+.dept-bar b{font-weight:700}
+.dept-bar .db-lbl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dept-bar button{flex-shrink:0;padding:6px 12px;border-radius:8px;border:0;background:var(--blue);color:#fff;font:inherit;font-size:12px;font-weight:600;cursor:pointer}
+@media (min-width:600px){ .dept-bar{margin:16px 24px 0} }
+.dept-side{display:none}
+@media (min-width:1024px){
+  .app-wrap > .dept-bar{display:none!important}
+  .dept-side.on{display:flex!important;align-items:center;gap:8px;padding:9px 12px;border-radius:12px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);color:#fff;font-size:12.5px}
+  .dept-side .db-lbl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:rgba(255,255,255,.75)}
+  .dept-side .db-lbl b{display:block;color:#fff;font-size:13.5px;overflow:hidden;text-overflow:ellipsis}
+  .dept-side .db-lbl small{display:block;font-size:9.5px;letter-spacing:.6px;color:rgba(255,255,255,.55);font-weight:600}
+  .dept-side button{flex-shrink:0;padding:5px 10px;border-radius:7px;border:0;background:var(--blue);color:#fff;font:inherit;font-size:11.5px;font-weight:600;cursor:pointer}
+}
 </style>
 <div class="overlay" id="m-dept">
 <div class="sheet" style="padding-bottom:24px">
